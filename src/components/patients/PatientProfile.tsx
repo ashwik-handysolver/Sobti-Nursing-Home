@@ -7,7 +7,6 @@ import { LeadLifecycle } from './LeadLifecycle';
 import { LeadSuggestions } from './LeadSuggestions';
 import {
   Avatar,
-  Button,
   Card,
   ConversionBadge,
   formatRecordingDate,
@@ -24,12 +23,15 @@ interface PatientProfileProps {
   client: ClientLead;
   recordings: MeetingRecording[];
   onBack: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-  onUpdate: (client: ClientLead) => void;
+  backLabel?: string;
   onSelectRecording: (recordingId: string) => void;
-  onUploadRecording: (mode: 'upload' | 'record') => void;
   onToggleTaskStatus?: (taskId: string) => void;
+  ownerName?: string; // the staff member handling this lead, shown in the admin's clinic view
+  // Without these the profile is read-only (the admin's clinic view)
+  onEdit?: () => void;
+  onDelete?: () => void;
+  onUpdate?: (client: ClientLead) => void;
+  onUploadRecording?: (mode: 'upload' | 'record') => void;
 }
 
 const Detail: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({
@@ -47,13 +49,16 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
   client,
   recordings,
   onBack,
+  backLabel = 'Leads',
   onEdit,
   onDelete,
   onUpdate,
   onSelectRecording,
   onUploadRecording,
   onToggleTaskStatus,
+  ownerName,
 }) => {
+  const readOnly = !onUpdate;
   const clientRecordings = useMemo(
     () => recordings.filter((r) => r.clientId === client.id || client.recordingIds.includes(r.id)),
     [client, recordings]
@@ -87,7 +92,7 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
         className="inline-flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 cursor-pointer"
       >
         <ArrowLeft className="w-4 h-4" />
-        <span>Leads</span>
+        <span>{backLabel}</span>
       </button>
 
       <Card className="p-5">
@@ -109,6 +114,7 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
                   client.phone,
                   client.email,
                   client.leadSource ? `via ${client.leadSource}` : null,
+                  ownerName ? `Handled by ${ownerName}` : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -116,7 +122,10 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
             </div>
           </div>
 
+          {!readOnly && (
           <div className="flex items-center gap-1.5 shrink-0">
+            {onUploadRecording && (
+            <>
             <button
               type="button"
               onClick={() => onUploadRecording('record')}
@@ -136,13 +145,20 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
               <UploadCloud className="w-[18px] h-[18px]" strokeWidth={2.5} />
             </button>
             <span aria-hidden="true" className="w-px h-6 mx-1 bg-gray-200 dark:bg-gray-700" />
-            <IconButton onClick={onEdit} title="Edit patient" aria-label="Edit patient">
-              <Edit2 className="w-4 h-4" />
-            </IconButton>
-            <IconButton tone="danger" onClick={onDelete} title="Delete patient" aria-label="Delete patient">
-              <Trash2 className="w-4 h-4" />
-            </IconButton>
+            </>
+            )}
+            {onEdit && (
+              <IconButton onClick={onEdit} title="Edit patient" aria-label="Edit patient">
+                <Edit2 className="w-4 h-4" />
+              </IconButton>
+            )}
+            {onDelete && (
+              <IconButton tone="danger" onClick={onDelete} title="Delete patient" aria-label="Delete patient">
+                <Trash2 className="w-4 h-4" />
+              </IconButton>
+            )}
           </div>
+          )}
         </div>
 
         <dl className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-5 pt-4 border-t border-gray-100 dark:border-gray-700/60">
@@ -208,7 +224,7 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
         )}
       </Card>
 
-      <LeadSuggestions client={client} recordings={clientRecordings} onUpdate={onUpdate} />
+      {onUpdate && <LeadSuggestions client={client} recordings={clientRecordings} onUpdate={onUpdate} />}
 
       <LeadLifecycle
         client={client}
@@ -255,7 +271,7 @@ export const PatientProfile: React.FC<PatientProfileProps> = ({
                   key={task.id}
                   task={task}
                   due={task.due}
-                  onToggle={() => onToggleTaskStatus && onToggleTaskStatus(task.id)}
+                  onToggle={onToggleTaskStatus && (() => onToggleTaskStatus(task.id))}
                 />
               ))}
             </div>

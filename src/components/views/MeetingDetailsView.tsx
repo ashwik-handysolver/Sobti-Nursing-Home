@@ -41,12 +41,14 @@ interface MeetingDetailsViewProps {
   recording: MeetingRecording;
   client?: ClientLead; // the lead this recording belongs to, when it is linked
   onBack: () => void;
-  onUpdateRecordingTasks: (recordingId: string, updatedTasks: MeetingTask[]) => void;
-  onUpdateRecording: (recordingId: string, patch: Partial<MeetingRecording>) => void;
-  onReanalyze: (recordingId: string) => void;
+  // Without these the recording is read-only (the admin's clinic view)
+  onUpdateRecordingTasks?: (recordingId: string, updatedTasks: MeetingTask[]) => void;
+  onUpdateRecording?: (recordingId: string, patch: Partial<MeetingRecording>) => void;
+  onReanalyze?: (recordingId: string) => void;
   isReanalyzing?: boolean;
   onNavigateToPatient?: (patientId: string) => void;
   initialTranscriptSearch?: string;
+  ownerName?: string; // the staff member who recorded it, shown in the clinic view
 }
 
 type DetailTab = 'overview' | 'pitch' | 'transcript';
@@ -105,7 +107,11 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
   isReanalyzing = false,
   onNavigateToPatient,
   initialTranscriptSearch = '',
+  ownerName,
 }) => {
+  const readOnly = !onUpdateRecording || !onUpdateRecordingTasks;
+  const updateTasks = (tasks: MeetingTask[]) => onUpdateRecordingTasks?.(recording.id, tasks);
+  const updateRecording = (patch: Partial<MeetingRecording>) => onUpdateRecording?.(recording.id, patch);
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState(0);
   const [transcriptSearch, setTranscriptSearch] = useState(initialTranscriptSearch);
   const [editingTaskId, setEditingTaskId] = useState<string | 'new' | null>(null);
@@ -128,8 +134,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
   }, [initialTranscriptSearch, recording.id]);
 
   const handleToggleTask = (taskId: string) => {
-    onUpdateRecordingTasks(
-      recording.id,
+    updateTasks(
       recording.tasks.map((t) =>
         t.id === taskId
           ? { ...t, status: t.status === 'Completed' ? ('Pending' as const) : ('Completed' as const) }
@@ -147,10 +152,9 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
         recordingId: recording.id,
         clientId: recording.clientId,
       };
-      onUpdateRecordingTasks(recording.id, [...recording.tasks, newTask]);
+      updateTasks([...recording.tasks, newTask]);
     } else {
-      onUpdateRecordingTasks(
-        recording.id,
+      updateTasks(
         recording.tasks.map((t) => (t.id === editingTaskId ? { ...t, ...draft } : t))
       );
     }
@@ -158,8 +162,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
   };
 
   const handleDeleteTask = (taskId: string) => {
-    onUpdateRecordingTasks(
-      recording.id,
+    updateTasks(
       recording.tasks.filter((t) => t.id !== taskId)
     );
     setEditingTaskId(null);
@@ -273,7 +276,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
   const saveSection = (e: React.FormEvent) => {
     e.preventDefault();
     if (editing === 'header') {
-      onUpdateRecording(recording.id, {
+      updateRecording({
         title: draft.title.trim() || recording.title,
         salespersonName: draft.salesperson.trim() || undefined,
       });
@@ -282,7 +285,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
       const steps = fromLines(draft.nextSteps);
       const concernLines = fromLines(draft.concerns);
       const existing = recording.conversionBarriers || [];
-      onUpdateRecording(recording.id, {
+      updateRecording({
         summary: {
           ...recording.summary,
           executiveSummary: draft.summary.trim(),
@@ -325,7 +328,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
     if (!original) return;
     const speaker = segmentDraft.speaker.trim() || original.speaker;
     const renameEverywhere = segmentDraft.renameAll && speaker !== original.speaker;
-    onUpdateRecording(recording.id, {
+    updateRecording({
       transcript: recording.transcript.map((seg) =>
         seg.id === editingSegmentId
           ? {
@@ -386,7 +389,9 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1 min-w-0">
                 <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100 sm:truncate">{recording.title}</h1>
-                <EditButton onClick={() => startEdit('header')} label="Edit title and who led the consultation" />
+                {!readOnly && (
+                  <EditButton onClick={() => startEdit('header')} label="Edit title and who led the consultation" />
+                )}
               </div>
               <p className={`${muted} mt-0.5`}>
                 {recording.clientName &&
@@ -401,13 +406,20 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
                     <span>{recording.clientName}</span>
                   ))}
                 {recording.clientName && ' · '}
-                {[recording.salespersonName, formatRecordingDate(recording.uploadDate).date].filter(Boolean).join(' · ')}
+                {[
+                  recording.salespersonName,
+                  formatRecordingDate(recording.uploadDate).date,
+                  ownerName ? `Recorded by ${ownerName}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             </div>
           )}
         </div>
 
         <div className="shrink-0 self-end sm:self-auto flex items-center gap-1.5">
+          {onReanalyze && (
           <Button
             variant="ghost"
             onClick={() => onReanalyze(recording.id)}
@@ -421,6 +433,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
             <RefreshCw className={`w-4 h-4 ${isReanalyzing ? 'animate-spin' : ''}`} />
             <span>{isReanalyzing ? 'Analyzing…' : 'Re-analyze'}</span>
           </Button>
+          )}
           <Button variant="ghost" onClick={() => exportMeetingAsMarkdown(recording)} title="Download the analysis as a report">
             <Download className="w-4 h-4" />
             <span>Report</span>
@@ -460,7 +473,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
             <Panel
               title="Consultation summary"
               icon={FileText}
-              action={editing !== 'summary' && <EditButton onClick={() => startEdit('summary')} label="Edit summary" />}
+              action={!readOnly && editing !== 'summary' && <EditButton onClick={() => startEdit('summary')} label="Edit summary" />}
               className="xl:col-span-2"
             >
               {editing === 'summary' ? (
@@ -552,6 +565,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
                 icon={CalendarCheck}
                 subtitle={recording.tasks.length > 0 ? `${completedTasksCount} of ${recording.tasks.length} done` : undefined}
                 action={
+                  !readOnly &&
                   editingTaskId !== 'new' && (
                     <Button variant="link" onClick={() => setEditingTaskId('new')} className="text-sm">
                       <Plus className="w-4 h-4" /> Add
@@ -579,8 +593,8 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
                         key={task.id}
                         task={task}
                         due={due}
-                        onToggle={() => handleToggleTask(task.id)}
-                        onEdit={() => setEditingTaskId(task.id)}
+                        onToggle={readOnly ? undefined : () => handleToggleTask(task.id)}
+                        onEdit={readOnly ? undefined : () => setEditingTaskId(task.id)}
                       />
                     );
                   })}
@@ -609,17 +623,19 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
                   wrapperClassName="w-40 sm:w-56"
                   className="py-1.5"
                 />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setIsEditingTranscript((prev) => !prev);
-                    setEditingSegmentId(null);
-                  }}
-                >
-                  {isEditingTranscript ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
-                  {isEditingTranscript ? 'Done' : 'Edit'}
-                </Button>
+                {!readOnly && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setIsEditingTranscript((prev) => !prev);
+                      setEditingSegmentId(null);
+                    }}
+                  >
+                    {isEditingTranscript ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+                    {isEditingTranscript ? 'Done' : 'Edit'}
+                  </Button>
+                )}
               </div>
             )
           }

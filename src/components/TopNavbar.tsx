@@ -13,11 +13,13 @@ interface TopNavbarProps {
   onOpenMobileMenu: () => void;
   onOpenRecording: (recordingId: string, transcriptQuery?: string) => void;
   onOpenPatient: (patientId: string) => void;
-  onToggleTaskStatus: (taskId: string) => void;
-  onOpenFollowUps: () => void;
-  onOpenSettings: () => void;
+  onToggleTaskStatus?: (taskId: string) => void;
+  onOpenFollowUps?: () => void;
+  onOpenSettings?: () => void;
   user: AppUser;
   onSignOut: () => void;
+  searchPlaceholder?: string;
+  showNotifications?: boolean; // the bell lists the user's own follow-ups, so the clinic view leaves it out
 }
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({
@@ -31,6 +33,8 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onOpenSettings,
   user,
   onSignOut,
+  searchPlaceholder,
+  showNotifications = true,
 }) => (
   // The page-coloured strip keeps scrolling content from showing above the floating bar
   <div className="sticky top-0 z-30 px-3 sm:px-4 pt-3 bg-gray-50 dark:bg-gray-900">
@@ -44,16 +48,19 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
         clients={clients}
         onOpenRecording={onOpenRecording}
         onOpenPatient={onOpenPatient}
+        placeholder={searchPlaceholder}
       />
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-3 shrink-0">
-        <NotificationsMenu
-          recordings={recordings}
-          clients={clients}
-          onToggleTaskStatus={onToggleTaskStatus}
-          onOpenRecording={onOpenRecording}
-          onViewAll={onOpenFollowUps}
-        />
+        {showNotifications && onToggleTaskStatus && onOpenFollowUps && (
+          <NotificationsMenu
+            recordings={recordings}
+            clients={clients}
+            onToggleTaskStatus={onToggleTaskStatus}
+            onOpenRecording={onOpenRecording}
+            onViewAll={onOpenFollowUps}
+          />
+        )}
         <UserMenu user={user} onOpenSettings={onOpenSettings} onSignOut={onSignOut} />
       </div>
     </header>

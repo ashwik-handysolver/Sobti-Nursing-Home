@@ -2,6 +2,7 @@ import React from 'react';
 import { Clock, PauseCircle, MicOff } from 'lucide-react';
 import { LeadFlag, LeadStage, TaskPriority } from '../../types/meeting';
 import { card } from './styles';
+import { scoreVerdict } from '../../utils/pitch';
 
 // Screen title with an optional subtitle; children sit on the right (actions, progress, …)
 export const PageHeader: React.FC<{
@@ -133,7 +134,36 @@ export const ConversionBadge: React.FC<{ value?: number }> = ({ value }) => {
   );
 };
 
-const AVATAR_COLORS = ['bg-blue-600', 'bg-violet-600', 'bg-teal-600', 'bg-rose-500', 'bg-amber-600', 'bg-cyan-600'];
+// Consultation review score out of 100, coloured by how well the consultation went
+export const ScoreBadge: React.FC<{ score?: number | null }> = ({ score }) => {
+  if (typeof score !== 'number' || isNaN(score)) {
+    return <span className="text-sm text-gray-400">—</span>;
+  }
+  const pill =
+    score >= 65
+      ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300'
+      : score >= 50
+      ? 'bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300'
+      : 'bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-500/10 dark:text-rose-300';
+  return (
+    <span
+      className={`inline-block min-w-[2.5rem] text-center px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums ring-1 ring-inset ${pill}`}
+      title={`Consultation review: ${score}/100, ${scoreVerdict(score).toLowerCase()}`}
+    >
+      {score}
+    </span>
+  );
+};
+
+// Marks an account that can see the whole clinic
+export const RoleBadge: React.FC<{ role: 'staff' | 'admin' }> = ({ role }) =>
+  role === 'admin' ? (
+    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20 dark:bg-blue-500/15 dark:text-blue-300">
+      Admin
+    </span>
+  ) : null;
+
+const AVATAR_COLORS =['bg-blue-600', 'bg-violet-600', 'bg-teal-600', 'bg-rose-500', 'bg-amber-600', 'bg-cyan-600'];
 
 export const Avatar: React.FC<{ name?: string; size?: 'sm' | 'lg' }> = ({ name, size = 'sm' }) => {
   const clean = (name || '').replace(/^(dr|mr|mrs|ms)\.?\s+/i, '').trim();

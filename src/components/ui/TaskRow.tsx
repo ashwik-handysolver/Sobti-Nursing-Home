@@ -11,7 +11,7 @@ interface TaskRowProps {
   context?: string; // e.g. patient name
   avatarName?: string; // shows the patient avatar beside the checkbox
   due?: DueInfo;
-  onToggle: () => void;
+  onToggle?: () => void; // without it the row is read-only
   onOpen?: () => void;
   onEdit?: () => void;
 }
@@ -35,13 +35,19 @@ export const TaskRow: React.FC<TaskRowProps> = ({ task, context, avatarName, due
   return (
     <div className="@container">
     <div className="group flex flex-wrap @md:flex-nowrap items-start gap-x-3 gap-y-1.5 py-3">
-      <button
-        onClick={onToggle}
-        className="mt-0.5 shrink-0 text-gray-400 dark:text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-        aria-label={done ? 'Mark as pending' : 'Mark as done'}
-      >
-        {done ? <CheckSquare className="w-5 h-5 text-emerald-600 dark:text-emerald-400" /> : <Square className="w-5 h-5" />}
-      </button>
+      {onToggle ? (
+        <button
+          onClick={onToggle}
+          className="mt-0.5 shrink-0 text-gray-400 dark:text-gray-500 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+          aria-label={done ? 'Mark as pending' : 'Mark as done'}
+        >
+          {done ? <CheckSquare className="w-5 h-5 text-emerald-600 dark:text-emerald-400" /> : <Square className="w-5 h-5" />}
+        </button>
+      ) : (
+        <span className="mt-0.5 shrink-0 text-gray-300 dark:text-gray-600" role="img" aria-label={done ? 'Done' : 'Pending'}>
+          {done ? <CheckSquare className="w-5 h-5 text-emerald-600 dark:text-emerald-400" /> : <Square className="w-5 h-5" />}
+        </span>
+      )}
 
       {avatarName !== undefined && <Avatar name={avatarName} />}
 

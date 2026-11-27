@@ -4,11 +4,12 @@
  */
 
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
-import { Loader2, WifiOff } from 'lucide-react';
+import { CalendarCheck, LayoutGrid, Loader2, Target, Users, WifiOff } from 'lucide-react';
 import { MeetingRecording, MeetingTask, LanguageMode, ClientLead } from './types/meeting';
 import type { AppUser } from './AuthGate';
 import { deleteLeads, fetchLeads, saveLeads } from './lib/leadsStore';
-import { Sidebar, NavigationPage } from './components/Sidebar';
+import { Sidebar, NavigationPage, NavItem } from './components/Sidebar';
+import { useShellPreferences } from './lib/useShellPreferences';
 import { DashboardView } from './components/views/DashboardView';
 import { PatientsView } from './components/views/PatientsView';
 import { RecordingsListView } from './components/views/RecordingsListView';
@@ -40,10 +41,7 @@ import { notifyIfAway } from './utils/push';
 
 const STORAGE_KEY_RECORDINGS = 'meetmind_eyecare_recordings_v4';
 const STORAGE_KEY_CLIENTS = 'meetmind_eyecare_clients_v4';
-// v2: earlier versions saved the theme on every visit, so v1 does not tell us what anyone chose
-const STORAGE_KEY_THEME = 'meetmind_theme_v2';
 const STORAGE_KEY_LANG = 'meetmind_default_lang_v1';
-const STORAGE_KEY_SIDEBAR = 'meetmind_sidebar_collapsed_v1';
 
 const TOAST_MS = 6000;
 
@@ -86,15 +84,8 @@ const isOphthalmicRecording = (r: any): boolean => {
 const stripAudioUrls = (list: MeetingRecording[]) => list.map(({ audioUrl, ...rest }) => rest);
 
 export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () => void }) {
-  // Theme state
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    try {
-      // Day mode unless dark mode was switched on here
-      return localStorage.getItem(STORAGE_KEY_THEME) === 'dark';
-    } catch {
-      return false;
-    }
-  });
+  const { isDarkMode, toggleDarkMode: handleToggleDarkMode, isSidebarCollapsed, toggleSidebar: handleToggleSidebar } =
+    useShellPreferences();
 
   // Language default state
   const [defaultLanguage, setDefaultLanguage] = useState<LanguageMode>(() => {
@@ -102,14 +93,6 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
       return (localStorage.getItem(STORAGE_KEY_LANG) as LanguageMode) || 'auto';
     } catch {
       return 'auto';
-    }
-  });
-
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_SIDEBAR) === '1';
-    } catch {
-      return false;
     }
   });
 
@@ -162,19 +145,6 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     toastTimerRef.current = window.setTimeout(() => setToast(null), TOAST_MS);
   };
 
-  // Sync theme with DOM
-  useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-      document.documentElement.setAttribute('data-theme', 'dark');
-      document.body.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.setAttribute('data-theme', 'light');
-      document.body.classList.remove('dark');
-    }
-  }, [isDarkMode]);
-
   // Recordings and their follow-ups live in Supabase: load them once (moving over anything an
   // earlier version saved in this browser), then mirror every change back
   const [recordingsLoaded, setRecordingsLoaded] = useState(false);
@@ -204,7 +174,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
 
     (async () => {
       try {
-        const fromDb = await fetchRecordings();
+        const fromDb = await fetchRecordings(user.id);
         const legacy = readLegacyRecordings().filter((r) => !fromDb.some((d) => d.id === r.id));
 
         const moved: MeetingRecording[] = [];
@@ -287,7 +257,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     try {
       localStorage.removeItem(STORAGE_KEY_CLIENTS);
     } catch {}
-    fetchLeads()
+    fetchLeads(user.id)
       .then((leads) => {
         if (cancelled) return;
         syncedLeadsRef.current = new Map(leads.map((l) => [l.id, JSON.stringify(l)]));
@@ -318,25 +288,6 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
       showToast(`Could not save to the database: ${err?.message || 'unknown error'}`);
     });
   }, [clients, leadsLoaded, isOnline]);
-
-  // Only an explicit switch is remembered
-  const handleToggleDarkMode = () => {
-    setIsDarkMode((prev) => {
-      try {
-        localStorage.setItem(STORAGE_KEY_THEME, prev ? 'light' : 'dark');
-      } catch {}
-      return !prev;
-    });
-  };
-
-  const handleToggleSidebar = () => {
-    setIsSidebarCollapsed((prev) => {
-      try {
-        localStorage.setItem(STORAGE_KEY_SIDEBAR, prev ? '0' : '1');
-      } catch {}
-      return !prev;
-    });
-  };
 
   const handleUpdateDefaultLanguage = (lang: LanguageMode) => {
     setDefaultLanguage(lang);
@@ -615,6 +566,13 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     }
   }, [activePage, currentRecording?.id, currentRecording?.title]);
 
+  const navItems: NavItem<NavigationPage>[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
+    { id: 'patients', label: 'Leads', icon: Users },
+    { id: 'insights', label: 'Conversion Insights', icon: Target },
+    { id: 'follow-ups', label: 'Follow-ups', icon: CalendarCheck, badge: pendingTasksCount > 0 ? pendingTasksCount : undefined },
+  ];
+
   return (
     <div
       className={`${
@@ -624,9 +582,9 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     >
       {/* Sidebar */}
       <Sidebar
-        activePage={currentRecording || activePage === 'recordings' ? 'patients' : activePage}
-        onNavigate={navigateTo}
-        pendingTasksCount={pendingTasksCount}
+        items={navItems}
+        activeId={currentRecording || activePage === 'recordings' ? 'patients' : activePage}
+        onNavigate={(id) => navigateTo(id as NavigationPage)}
         isDarkMode={isDarkMode}
         onToggleDarkMode={handleToggleDarkMode}
         isOpenMobile={isMobileMenuOpen}

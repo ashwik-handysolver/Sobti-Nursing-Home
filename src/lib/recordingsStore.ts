@@ -1,4 +1,5 @@
 import type { MeetingRecording, MeetingTask } from '../types/meeting';
+import type { OwnedRecording } from '../types/admin';
 import { describeDue } from '../utils/tasks';
 import { signedAudioUrls } from '../utils/audioStore';
 import { supabase } from './supabase';
@@ -39,10 +40,17 @@ export const followUpEntries = (recordings: MeetingRecording[]): FollowUpEntry[]
 export const followUpKey = (entry: FollowUpEntry) =>
   JSON.stringify([entry.task, entry.recordingId, entry.position, entry.clientId]);
 
-export async function fetchRecordings(): Promise<MeetingRecording[]> {
+// Recordings with their follow-ups and playback links; only one owner's when ownerId is given
+async function loadRecordings(ownerId?: string): Promise<OwnedRecording[]> {
+  let recordings = db().from('recordings').select('id, user_id, audio_path, data');
+  let followUps = db().from('follow_ups').select('recording_id, position, data');
+  if (ownerId) {
+    recordings = recordings.eq('user_id', ownerId);
+    followUps = followUps.eq('user_id', ownerId);
+  }
   const [recRes, fuRes] = await Promise.all([
-    db().from('recordings').select('id, audio_path, data').order('created_at', { ascending: false }),
-    db().from('follow_ups').select('recording_id, position, data').order('position', { ascending: true }),
+    recordings.order('created_at', { ascending: false }),
+    followUps.order('position', { ascending: true }),
   ]);
   if (recRes.error) throw recRes.error;
   if (fuRes.error) throw fuRes.error;
@@ -54,17 +62,28 @@ export async function fetchRecordings(): Promise<MeetingRecording[]> {
     tasksByRecording.set(row.recording_id, list);
   }
 
-  const rows = recRes.data as { id: string; audio_path: string | null; data: MeetingRecording }[];
+  const rows = recRes.data as { id: string; user_id: string; audio_path: string | null; data: MeetingRecording }[];
   const urls = await signedAudioUrls(rows.map((r) => r.audio_path).filter(Boolean) as string[]);
 
   return rows.map((row) => ({
     ...row.data,
     id: row.id,
+    ownerId: row.user_id,
     audioPath: row.audio_path || undefined,
     audioUrl: row.audio_path ? urls[row.audio_path] : undefined,
     tasks: tasksByRecording.get(row.id) || [],
   }));
 }
+
+// The signed-in user's own recordings. Filtered by owner as well as by the database rules,
+// because an admin may read everyone's and only their own belong in their workspace.
+export async function fetchRecordings(userId: string): Promise<MeetingRecording[]> {
+  const rows = await loadRecordings(userId);
+  return rows.map(({ ownerId, ...recording }) => recording);
+}
+
+// Every recording the signed-in user may read (for an admin: every account's), with its owner
+export const fetchAllRecordings = (): Promise<OwnedRecording[]> => loadRecordings();
 
 export async function saveRecordings(recordings: MeetingRecording[]): Promise<void> {
   if (recordings.length === 0) return;

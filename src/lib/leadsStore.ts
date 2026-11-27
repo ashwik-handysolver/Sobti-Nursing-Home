@@ -1,4 +1,5 @@
 import type { ClientLead } from '../types/meeting';
+import type { OwnedLead } from '../types/admin';
 import { normalizeLead } from '../utils/leads';
 import { supabase } from './supabase';
 
@@ -6,6 +7,7 @@ import { supabase } from './supabase';
 
 interface LeadRow {
   id: string;
+  user_id: string;
   name: string;
   data: Partial<ClientLead>;
 }
@@ -36,10 +38,26 @@ const db = () => {
   return supabase;
 };
 
-export async function fetchLeads(): Promise<ClientLead[]> {
-  const { data, error } = await db().from('leads').select('id, name, data').order('created_at', { ascending: false });
+// The signed-in user's own leads. Filtered by owner as well as by the database rules, because an
+// admin is allowed to read everyone's leads and only their own belong in their workspace.
+export async function fetchLeads(userId: string): Promise<ClientLead[]> {
+  const { data, error } = await db()
+    .from('leads')
+    .select('id, user_id, name, data')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
   if (error) throw error;
   return (data as LeadRow[]).map(fromRow);
+}
+
+// Every lead the signed-in user may read (for an admin: every account's), with its owner
+export async function fetchAllLeads(): Promise<OwnedLead[]> {
+  const { data, error } = await db()
+    .from('leads')
+    .select('id, user_id, name, data')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data as LeadRow[]).map((row) => ({ ...fromRow(row), ownerId: row.user_id }));
 }
 
 export async function saveLeads(leads: ClientLead[]): Promise<void> {

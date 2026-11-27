@@ -11,3 +11,4 @@ export * from './Logo';
 export * from './lists';
 export * from './Tabs';
 export * from './charts';
+export * from './table';

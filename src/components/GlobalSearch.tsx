@@ -7,6 +7,7 @@ interface GlobalSearchProps {
   clients: ClientLead[];
   onOpenRecording: (recordingId: string, transcriptQuery?: string) => void;
   onOpenPatient: (patientId: string) => void;
+  placeholder?: string;
 }
 
 interface Result {
@@ -25,7 +26,13 @@ const snippetAround = (text: string, query: string) => {
   return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
 };
 
-export const GlobalSearch: React.FC<GlobalSearchProps> = ({ recordings, clients, onOpenRecording, onOpenPatient }) => {
+export const GlobalSearch: React.FC<GlobalSearchProps> = ({
+  recordings,
+  clients,
+  onOpenRecording,
+  onOpenPatient,
+  placeholder = 'Search patients, recordings, transcripts',
+}) => {
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -129,7 +136,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({ recordings, clients,
           }
           if (e.key === 'Enter' && results[0]) choose(results[0]);
         }}
-        placeholder="Search patients, recordings, transcripts"
+        placeholder={placeholder}
         aria-label="Search everything"
         className="sm:pr-10"
         wrapperClassName=""

@@ -9,10 +9,10 @@ import { LostReasonDialog } from './LostReasonDialog';
 interface LeadLifecycleProps {
   client: ClientLead;
   lostReasonSuggestion: LostReasonSuggestion | null; // from this patient's recordings
-  onChange: (client: ClientLead) => void;
+  onChange?: (client: ClientLead) => void; // without it the stages are shown but cannot be changed
 }
 
-const stepBase = 'p-3 rounded-lg border text-left transition-colors cursor-pointer';
+const stepBase = 'p-3 rounded-lg border text-left transition-colors cursor-pointer disabled:cursor-default';
 const stepIdle =
   'border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 text-gray-500 dark:text-gray-400';
 
@@ -22,8 +22,9 @@ export const LeadLifecycle: React.FC<LeadLifecycleProps> = ({ client, lostReason
   const reached = furthestStageIndex(client);
   const isLost = client.stage === 'Lost';
   const isConverted = client.stage === 'Converted';
+  const readOnly = !onChange;
   const moveTo = (stage: LeadStage) => {
-    if (stage !== client.stage) onChange(withStage(client, stage));
+    if (onChange && stage !== client.stage) onChange(withStage(client, stage));
   };
 
   return (
@@ -38,8 +39,9 @@ export const LeadLifecycle: React.FC<LeadLifecycleProps> = ({ client, lostReason
             <li key={stage} className="flex">
               <button
                 onClick={() => moveTo(stage)}
+                disabled={readOnly}
                 aria-current={isCurrent ? 'step' : undefined}
-                title={isCurrent ? 'Current stage' : `Move to ${stage}`}
+                title={isCurrent ? 'Current stage' : readOnly ? undefined : `Move to ${stage}`}
                 className={`${stepBase} flex-1 ${
                   isCurrent
                     ? 'border-blue-600 dark:border-blue-500 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
@@ -62,6 +64,7 @@ export const LeadLifecycle: React.FC<LeadLifecycleProps> = ({ client, lostReason
       <div className="mt-2 grid grid-cols-2 gap-2">
         <button
           onClick={() => moveTo('Converted')}
+          disabled={readOnly}
           aria-pressed={isConverted}
           className={`${stepBase} ${
             isConverted
@@ -77,8 +80,9 @@ export const LeadLifecycle: React.FC<LeadLifecycleProps> = ({ client, lostReason
         </button>
         <button
           onClick={() => setIsAskingReason(true)}
+          disabled={readOnly}
           aria-pressed={isLost}
-          title={isLost ? 'Change the reason' : 'Mark as lost'}
+          title={readOnly ? undefined : isLost ? 'Change the reason' : 'Mark as lost'}
           className={`${stepBase} ${
             isLost
               ? 'border-rose-600 dark:border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
@@ -97,7 +101,7 @@ export const LeadLifecycle: React.FC<LeadLifecycleProps> = ({ client, lostReason
         </button>
       </div>
 
-      {isOpenLead(client) && (
+      {isOpenLead(client) && !readOnly && (
         <div className="mt-4 flex items-center gap-2 flex-wrap">
           <span className={muted}>Mark as</span>
           {LEAD_FLAGS.map((flag) => (
@@ -119,7 +123,7 @@ export const LeadLifecycle: React.FC<LeadLifecycleProps> = ({ client, lostReason
           suggestion={lostReasonSuggestion}
           onClose={() => setIsAskingReason(false)}
           onConfirm={(reason) => {
-            onChange(withStage(client, 'Lost', { reason }));
+            onChange?.(withStage(client, 'Lost', { reason }));
             setIsAskingReason(false);
           }}
         />

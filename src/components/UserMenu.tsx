@@ -7,7 +7,7 @@ const ITEM =
   'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm text-left text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer';
 
 // Avatar of the signed-in user in the top bar
-export const UserMenu: React.FC<{ user: AppUser; onOpenSettings: () => void; onSignOut: () => void }> = ({
+export const UserMenu: React.FC<{ user: AppUser; onOpenSettings?: () => void; onSignOut: () => void }> = ({
   user,
   onOpenSettings,
   onSignOut,
@@ -36,16 +36,18 @@ export const UserMenu: React.FC<{ user: AppUser; onOpenSettings: () => void; onS
           </div>
         </div>
         <div className="p-1.5">
-          <button
-            onClick={() => {
-              onOpenSettings();
-              close();
-            }}
-            className={ITEM}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Settings</span>
-          </button>
+          {onOpenSettings && (
+            <button
+              onClick={() => {
+                onOpenSettings();
+                close();
+              }}
+              className={ITEM}
+            >
+              <Settings className="w-4 h-4" />
+              <span>Settings</span>
+            </button>
+          )}
           <button
             onClick={() => {
               close();

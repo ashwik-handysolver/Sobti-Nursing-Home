@@ -1,7 +1,7 @@
 import React from 'react';
 import { Edit2, Trash2 } from 'lucide-react';
 import { ClientLead } from '../../types/meeting';
-import { Avatar, Button, ConversionBadge, formatRecordingDate, IconButton, LeadFlagBadge, muted, NoRecordingBadge, StageBadge } from '../ui';
+import { Avatar, ConversionBadge, formatRecordingDate, IconButton, LeadFlagBadge, muted, NoRecordingBadge, Pagination, StageBadge } from '../ui';
 
 export type SortField = 'name' | 'conversionChance' | 'lastVisitDate' | 'numericValue';
 export type SortDirection = 'asc' | 'desc';
@@ -108,29 +108,7 @@ export const PatientsTable: React.FC<PatientsTableProps> = ({
         </table>
       </div>
 
-      {totalPages > 1 && (
-        <div className={`${muted} px-4 py-2.5 border-t border-gray-200 dark:border-gray-700 flex items-center justify-end gap-2`}>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-            disabled={currentPage === 1}
-          >
-            Prev
-          </Button>
-          <span className="tabular-nums">
-            {currentPage} / {totalPages}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
-            disabled={currentPage === totalPages}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      <Pagination page={currentPage} totalPages={totalPages} onChange={onPageChange} />
     </>
   );
 };

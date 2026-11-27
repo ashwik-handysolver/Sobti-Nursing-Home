@@ -25,6 +25,11 @@ import {
   PageHeader,
   Panel,
   SegmentedControl,
+  clickableRow,
+  tableBody,
+  tableHead,
+  td,
+  th,
 } from '../ui';
 
 interface InsightsViewProps {
@@ -46,9 +51,6 @@ const conversionRows = (rows: ComparisonRow[]) =>
     }`,
     tone: 'good' as const,
   }));
-
-const th = 'py-2.5 px-4 font-medium whitespace-nowrap';
-const td = 'py-3 px-4 whitespace-nowrap';
 
 export const InsightsView: React.FC<InsightsViewProps> = ({ clients, recordings, onOpenPatient }) => {
   const [period, setPeriod] = usePeriod();
@@ -122,7 +124,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ clients, recordings,
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead>
-                    <tr className="text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-850 border-y border-gray-100 dark:border-gray-700/60">
+                    <tr className={tableHead}>
                       <th className={`${th} pl-5`}>Patient</th>
                       <th className={th}>Treatment</th>
                       <th className={th}>Value</th>
@@ -131,12 +133,12 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ clients, recordings,
                       <th className={`${th} pr-5`}>Date</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60">
+                  <tbody className={tableBody}>
                     {lostLeads.map((client) => (
                       <tr
                         key={client.id}
                         onClick={() => onOpenPatient(client.id)}
-                        className="hover:bg-gray-50 dark:hover:bg-gray-750/50 transition-colors cursor-pointer"
+                        className={clickableRow}
                       >
                         <td className={`${td} pl-5`}>
                           <div className="flex items-center gap-3">

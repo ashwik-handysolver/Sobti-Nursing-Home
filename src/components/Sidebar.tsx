@@ -1,25 +1,24 @@
 import React from 'react';
-import {
-  Building2,
-  CalendarCheck,
-  ChevronsLeft,
-  ChevronsRight,
-  LayoutGrid,
-  Moon,
-  Target,
-  Users,
-  X,
-} from 'lucide-react';
+import { Building2, ChevronsLeft, ChevronsRight, Moon, X } from 'lucide-react';
 import { Logo, SwitchTrack } from './ui';
 import { ReferButton } from './ReferButton';
 import type { AppUser } from '../AuthGate';
 
 export type NavigationPage = 'dashboard' | 'patients' | 'insights' | 'follow-ups' | 'recordings' | 'settings';
 
+export interface NavItem<T extends string = string> {
+  id: T;
+  label: string;
+  icon: React.ElementType;
+  badge?: number;
+}
+
 interface SidebarProps {
-  activePage: NavigationPage;
-  onNavigate: (page: NavigationPage) => void;
-  pendingTasksCount: number;
+  items: NavItem[];
+  activeId: string;
+  onNavigate: (id: string) => void;
+  placeLabel?: string; // the line above the dark mode switch
+  showReferral?: boolean; // the "Refer & earn" button is for clinic staff
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
   isOpenMobile: boolean;
@@ -30,9 +29,11 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
-  activePage,
+  items,
+  activeId,
   onNavigate,
-  pendingTasksCount,
+  placeLabel = 'Ophthalmology Clinic',
+  showReferral = true,
   isDarkMode,
   onToggleDarkMode,
   isOpenMobile,
@@ -41,18 +42,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapsed,
   user,
 }) => {
-  const navItems: { id: NavigationPage; label: string; icon: React.ElementType; badge?: number }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
-    { id: 'patients', label: 'Leads', icon: Users },
-    { id: 'insights', label: 'Conversion Insights', icon: Target },
-    {
-      id: 'follow-ups',
-      label: 'Follow-ups',
-      icon: CalendarCheck,
-      badge: pendingTasksCount > 0 ? pendingTasksCount : undefined,
-    },
-  ];
-
   // Collapsing only applies on desktop; the mobile drawer always shows labels
   const label = isCollapsed ? 'md:hidden' : '';
   const rowLayout = isCollapsed ? 'md:justify-center md:px-0' : '';
@@ -82,9 +71,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <nav className="space-y-1">
-            {navItems.map((item) => {
+            {items.map((item) => {
               const Icon = item.icon;
-              const isActive = activePage === item.id;
+              const isActive = activeId === item.id;
 
               return (
                 <button
@@ -124,11 +113,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="space-y-3">
-        <ReferButton user={user} isCollapsed={isCollapsed} />
+        {showReferral && <ReferButton user={user} isCollapsed={isCollapsed} />}
         <div className="pt-4 border-t border-gray-200 dark:border-gray-700 space-y-1">
-          <div className={footerRow} title={isCollapsed ? 'Ophthalmology Clinic' : undefined}>
+          <div className={footerRow} title={isCollapsed ? placeLabel : undefined}>
             <Building2 className="w-5 h-5 shrink-0" />
-            <span className={label}>Ophthalmology Clinic</span>
+            <span className={label}>{placeLabel}</span>
           </div>
 
           <button

@@ -2,24 +2,14 @@ import React from 'react';
 import { MessageSquareQuote, Presentation } from 'lucide-react';
 import { PitchAnalysis } from '../../types/meeting';
 import { muted, Panel } from '../ui';
-
-const RATING_LABELS: { key: keyof PitchAnalysis['ratings']; label: string }[] = [
-  { key: 'rapport', label: 'Building rapport' },
-  { key: 'needsDiscovery', label: 'Understanding needs' },
-  { key: 'objectionHandling', label: 'Handling concerns' },
-  { key: 'clarity', label: 'Explaining clearly' },
-  { key: 'closing', label: 'Agreeing a next step' },
-];
-
-const verdict = (score: number) =>
-  score >= 80 ? 'Strong' : score >= 65 ? 'Solid' : score >= 50 ? 'Mixed' : 'Needs work';
+import { PITCH_SKILLS, scoreVerdict } from '../../utils/pitch';
 
 const UNAVAILABLE =
   'Not available for this recording. It was analyzed before consultation reviews existed; use Re-analyze to get one.';
 
 // The skill rated highest and the one rated lowest; nothing when they are level
 function strongestAndWeakest(pitch: PitchAnalysis) {
-  const rated = RATING_LABELS.map(({ key, label }) => ({ label, value: pitch.ratings[key] || 0 })).filter((r) => r.value > 0);
+  const rated = PITCH_SKILLS.map(({ key, label }) => ({ label, value: pitch.ratings[key] || 0 })).filter((r) => r.value > 0);
   if (rated.length < 2) return null;
   const sorted = [...rated].sort((a, b) => b.value - a.value);
   const strongest = sorted[0];
@@ -50,7 +40,7 @@ export const PitchReviewCard: React.FC<{
         <div className="flex items-baseline gap-2">
           <span className="text-4xl font-semibold tabular-nums text-gray-900 dark:text-gray-100">{pitch.overallScore}</span>
           <span className="text-lg text-gray-400">/100</span>
-          <span className="ml-1 text-sm font-medium text-gray-600 dark:text-gray-300">{verdict(pitch.overallScore)}</span>
+          <span className="ml-1 text-sm font-medium text-gray-600 dark:text-gray-300">{scoreVerdict(pitch.overallScore)}</span>
         </div>
         {pitch.summary && <p className="mt-3 text-sm leading-relaxed text-gray-700 dark:text-gray-300">{pitch.summary}</p>}
         {(skills || pitch.strengths[0]) && (
