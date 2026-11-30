@@ -120,3 +120,272 @@ body:not(.dark) {
   .refer-button:hover .refer-gift,
   .refer-button:hover .refer-sparkle { animation: none; }
 }
+
+/* Festive accents (components/festive). The celebration itself is drawn in celebration.ts */
+.festive-aurora {
+  animation: festive-breathe 4s ease-in-out 3;
+}
+/* Softens where the sidebar's part of the celebration begins and ends */
+.festive-fade {
+  mask-image: linear-gradient(transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+.festive-star {
+  position: absolute;
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  opacity: 0.35;
+  animation: festive-twinkle 6s ease-in-out infinite;
+}
+
+/* The line under the top bar */
+.festive-runner[data-garland='diyas'] {
+  box-shadow: 0 1px 10px 1px rgb(245 158 11 / 0.75);
+}
+.festive-runner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+}
+.festive-runner[data-garland='diyas']::after {
+  box-shadow: 0 0 24px 6px rgb(249 115 22 / 0.8);
+  animation: festive-glow 2.6s ease-in-out infinite;
+}
+.festive-runner[data-garland='shimmer'] {
+  box-shadow: 0 1px 8px rgb(202 138 4 / 0.45);
+}
+.festive-runner[data-garland='shimmer'],
+.festive-runner[data-garland='iridescent'] {
+  overflow: hidden;
+}
+.festive-runner[data-garland='shimmer']::after {
+  width: 25%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.9), transparent);
+  transform: translateX(-110%);
+  animation: festive-glint 4s ease-in-out infinite;
+}
+.festive-runner[data-garland='iridescent'] {
+  box-shadow: 0 1px 8px rgb(236 72 153 / 0.35);
+}
+/* The colours run twice across double the width, so every position shows the whole range */
+.festive-runner[data-garland='iridescent']::after {
+  width: 200%;
+  background: linear-gradient(90deg, #f472b6, #fbbf24, #22d3ee, #a78bfa, #f472b6, #fbbf24, #22d3ee, #a78bfa, #f472b6);
+  animation: festive-shift 8s linear infinite;
+}
+
+/* Fairy lights: --lit (0 to 1) is set by the pointer. Centred on the wire, which has no width */
+.festive-bulb,
+.festive-marigold {
+  position: absolute;
+  left: 0;
+  translate: -50% 0;
+}
+.festive-bulb {
+  top: 2px;
+  width: 7px;
+  height: 10px;
+  border-radius: 42% 42% 50% 50%;
+  background: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 0.85), transparent 45%), currentColor;
+  filter: drop-shadow(0 0 7px currentColor);
+  animation: festive-breathe-light 2.4s ease-in-out infinite;
+}
+html:not(.dark) .festive-bulb {
+  box-shadow: inset 0 0 0 0.75px rgb(15 23 42 / 0.28);
+}
+.festive-bulb::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -2.5px;
+  width: 3.5px;
+  height: 3.5px;
+  margin-left: -1.75px;
+  border-radius: 1px;
+  background: #14532d;
+}
+.festive-bulb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle, #fff, transparent 75%);
+  box-shadow: 0 0 14px 5px currentColor;
+  opacity: var(--lit, 0);
+}
+.festive-marigold {
+  top: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fde047 0 18%, #f59e0b 20% 48%, #ea580c 52% 62%, #f97316 64%);
+  box-shadow: 0 1px 4px rgb(194 65 12 / 0.5), 0 0 calc(var(--lit, 0) * 14px) calc(var(--lit, 0) * 4px) #f59e0b;
+}
+/* Every third is a pair of mango leaves */
+span:nth-child(3n) > .festive-marigold {
+  top: 1px;
+  width: 6px;
+  height: 13px;
+  border-radius: 0 100% 0 100%;
+  rotate: 45deg;
+  background: linear-gradient(135deg, #4d7c0f, #84cc16);
+}
+
+.festive-diya {
+  filter: drop-shadow(0 0 5px rgb(245 158 11 / 0.9));
+}
+.festive-diya-flame {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: festive-flicker 1.5s ease-in-out infinite;
+}
+
+/* A band of silk: a wave cut out of the tricolour, drifting, with a highlight passing over it */
+.festive-silk {
+  position: absolute;
+  inset: -3px 0 auto;
+  height: 10px;
+  filter: drop-shadow(0 1px 1px rgb(15 23 42 / 0.35)) drop-shadow(0 2px 5px rgb(249 115 22 / 0.3));
+}
+.festive-silk {
+  overflow: hidden;
+}
+/* The cut-out drifts one wavelength while the cloth inside moves back by as much, so the colours stay put */
+.festive-silk-wave {
+  position: absolute;
+  inset: 0 0 0 -120px;
+  overflow: hidden;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='10'%3E%3Cpath d='M-30 5 Q0 1 30 5 T90 5 T150 5' fill='none' stroke='%23000' stroke-width='5'/%3E%3C/svg%3E") repeat-x 0 0 / 120px 10px;
+  animation: festive-wave 5s linear infinite;
+}
+.festive-silk-cloth {
+  position: absolute;
+  inset: 0 0 0 120px;
+  overflow: visible;
+  animation: festive-wave-back 5s linear infinite;
+}
+.festive-silk-cloth::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.75), transparent);
+  transform: translateX(-100%);
+  animation: festive-silk-shine 5s linear infinite;
+}
+
+/* Metric cards pick up the season on hover, at night only */
+html[data-festival] .festive-card {
+  transition: border-color 300ms, box-shadow 300ms;
+}
+html.dark[data-festival] .festive-card:hover {
+  border-color: color-mix(in srgb, var(--festive-accent) 45%, transparent);
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--festive-accent) 16%, transparent);
+}
+
+/* The main button: a soft glow, and a glint that travels round its border */
+.festive-cta {
+  position: relative;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--festive-accent) 35%, transparent);
+}
+.festive-cta:hover {
+  box-shadow: var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000);
+}
+.festive-cta::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  padding: 2px;
+  border-radius: 10px;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 38%, var(--festive-accent) 46%, #fff 50%, var(--festive-accent) 54%, transparent 62%) 130% 0 / 260% 100%;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: festive-cta 4.5s ease-in-out infinite;
+}
+
+.festive-badge[data-festival='holi'] {
+  border-color: transparent;
+  background: linear-gradient(#fff, #fff) padding-box,
+    linear-gradient(90deg, #ec4899, #eab308, #06b6d4, #8b5cf6) border-box;
+}
+.dark .festive-badge[data-festival='holi'] {
+  background: linear-gradient(#0f172a, #0f172a) padding-box,
+    linear-gradient(90deg, #f472b6, #facc15, #22d3ee, #a78bfa) border-box;
+}
+.festive-badge[data-festival='diwali'] .festive-motif {
+  animation: festive-flame 2.4s ease-in-out infinite;
+}
+.festive-shimmer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+.festive-shimmer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--festive-accent) 35%, transparent) 50%, transparent 70%);
+  transform: translateX(-110%);
+  animation: festive-sweep 1.6s ease-out 0.4s 2;
+}
+
+@keyframes festive-breathe {
+  50% { transform: translateX(5%) scaleY(1.25); }
+}
+@keyframes festive-twinkle {
+  0%, 100% { opacity: 0.15; transform: translateY(0) scale(0.7); }
+  50% { opacity: 0.8; transform: translateY(10px) scale(1); }
+}
+@keyframes festive-glow {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes festive-glint {
+  60%, 100% { transform: translateX(430%); }
+}
+@keyframes festive-shift {
+  to { transform: translateX(-50%); }
+}
+@keyframes festive-breathe-light {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+@keyframes festive-flicker {
+  0%, 100% { transform: scale(1, 1) skewX(0); }
+  25% { transform: scale(0.94, 1.1) skewX(3deg); }
+  55% { transform: scale(1.05, 0.93) skewX(-3deg); }
+  80% { transform: scale(0.97, 1.05) skewX(2deg); }
+}
+@keyframes festive-wave {
+  to { transform: translateX(120px); }
+}
+@keyframes festive-wave-back {
+  to { transform: translateX(-120px); }
+}
+@keyframes festive-silk-shine {
+  to { transform: translateX(260%); }
+}
+@keyframes festive-cta {
+  55%, 100% { background-position: -30% 0; }
+}
+@keyframes festive-flame {
+  50% { filter: drop-shadow(0 0 5px #f59e0b); }
+}
+@keyframes festive-sweep {
+  to { transform: translateX(110%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .festive-aurora,
+  .festive-star,
+  .festive-runner,
+  .festive-runner::after,
+  .festive-bulb,
+  .festive-diya-flame,
+  .festive-silk-wave,
+  .festive-silk-cloth,
+  .festive-silk-cloth::after,
+  .festive-cta::before,
+  .festive-badge .festive-motif,
+  .festive-shimmer::before { animation: none !important; }
+}

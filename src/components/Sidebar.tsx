@@ -2,6 +2,8 @@ import React from 'react';
 import { Building2, ChevronsLeft, ChevronsRight, Moon, X } from 'lucide-react';
 import { Logo, SwitchTrack } from './ui';
 import { ReferButton } from './ReferButton';
+import { FestiveSurface } from './festive/FestiveAtmosphere';
+import { FestiveSettings } from './festive/FestiveControls';
 import type { AppUser } from '../AuthGate';
 
 export type NavigationPage = 'dashboard' | 'patients' | 'insights' | 'follow-ups' | 'recordings' | 'settings';
@@ -53,7 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <aside
         className={`fixed md:sticky z-40 top-3 left-3 md:left-0 md:ml-3 md:self-start h-[calc(100dvh-1.5rem)] w-60 shrink-0 flex flex-col justify-between
-        bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-lg shadow-gray-900/5 dark:shadow-black/30 p-4
+        bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-lg shadow-gray-900/5 dark:shadow-black/30 p-4 overflow-y-auto overflow-x-hidden
         transition-[transform,width] duration-200 ${isCollapsed ? 'md:w-[76px] md:px-3' : ''} ${
           isOpenMobile ? 'translate-x-0' : '-translate-x-[calc(100%+1rem)] md:translate-x-0'
         }`}
@@ -112,6 +114,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
 
+        {/* The empty stretch between the menu and the footer, the only part festivals may use */}
+        <div className="festive-fade relative isolate flex-1 min-h-0 my-2 -mx-3">
+          <FestiveSurface />
+        </div>
+
         <div className="space-y-3">
         {showReferral && <ReferButton user={user} isCollapsed={isCollapsed} />}
         <div className="pt-4 border-t border-gray-200 dark:border-gray-700 space-y-1">
@@ -134,6 +141,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
             <SwitchTrack checked={isDarkMode} className={label} />
           </button>
+
+          <FestiveSettings rowClass={footerRow} labelClass={label} isCollapsed={isCollapsed} />
 
           <button
             onClick={onToggleCollapsed}

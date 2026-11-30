@@ -77,7 +77,7 @@ export default function AdminApp({ user, onSignOut }: { user: AppUser; onSignOut
           onSignOut={onSignOut}
         />
 
-        <main className="flex-1 px-3 pt-4 pb-4 sm:px-4 sm:pb-6 lg:pb-8 max-w-[1440px] w-full mx-auto">
+        <main className="relative flex-1 px-3 pt-4 pb-4 sm:px-4 sm:pb-6 lg:pb-8 max-w-[1440px] w-full mx-auto">
           <AdminConsole
             data={admin.data}
             loading={admin.loading}

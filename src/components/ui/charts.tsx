@@ -12,7 +12,7 @@ export const StatTile: React.FC<{
 }> = ({ label, value, note, icon: Icon, onClick }) => (
   <Card
     onClick={onClick}
-    className={`p-4 sm:p-5 ${
+    className={`festive-card p-4 sm:p-5 ${
       onClick ? 'cursor-pointer hover:border-gray-300 dark:hover:border-gray-600 transition-colors' : ''
     }`}
   >

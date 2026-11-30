@@ -610,7 +610,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
         />
 
         {/* View Content */}
-        <main className="flex-1 px-3 pt-4 pb-4 sm:px-4 sm:pb-6 lg:pb-8 max-w-[1440px] w-full mx-auto">
+        <main className="relative flex-1 px-3 pt-4 pb-4 sm:px-4 sm:pb-6 lg:pb-8 max-w-[1440px] w-full mx-auto">
           {!isOnline && (
             <div role="status" className="mb-4 flex items-center gap-2.5 px-4 py-3 rounded-lg border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-sm text-gray-800 dark:text-gray-200">
               <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />

@@ -32,6 +32,7 @@ import {
   StatTile,
   TaskRow,
 } from '../ui';
+import { FestiveButton } from '../festive/FestiveControls';
 
 interface DashboardViewProps {
   recordings: MeetingRecording[];
@@ -83,10 +84,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           title="Add your first patient"
           hint="Add a patient and record or upload their consultation to see who is likely to convert, why leads are lost, and who to call next."
           action={
-            <Button onClick={onAddPatient}>
+            <FestiveButton onClick={onAddPatient}>
               <UserPlus className="w-4 h-4" />
               <span>New patient</span>
-            </Button>
+            </FestiveButton>
           }
         />
       </div>
@@ -101,10 +102,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       >
         <div className="flex items-center gap-2 flex-wrap">
           <SegmentedControl<PeriodId> value={period} onChange={changePeriod} options={PERIOD_OPTIONS} aria-label="Period" />
-          <Button onClick={onAddPatient} className="shrink-0">
+          <FestiveButton onClick={onAddPatient} className="shrink-0">
             <UserPlus className="w-4 h-4" />
             <span>New patient</span>
-          </Button>
+          </FestiveButton>
         </div>
       </PageHeader>
 

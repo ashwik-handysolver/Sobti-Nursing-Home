@@ -4,6 +4,7 @@ import App from './App';
 // Only the admin account ever downloads the admin console
 const AdminApp = lazy(() => import('./AdminApp'));
 import { AuthPage } from './components/AuthPage';
+import { FestiveAtmosphereProvider } from './components/festive/FestiveAtmosphere';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { fetchRole } from './lib/adminStore';
 import type { AccountRole } from './types/admin';
@@ -86,10 +87,16 @@ export const AuthGate: React.FC = () => {
   // Keyed by user so switching accounts starts from a clean state.
   if (user.role === 'admin') {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-gray-50" />}>
-        <AdminApp key={user.id} user={user} onSignOut={signOut} />
-      </Suspense>
+      <FestiveAtmosphereProvider>
+        <Suspense fallback={<div className="min-h-screen bg-gray-50" />}>
+          <AdminApp key={user.id} user={user} onSignOut={signOut} />
+        </Suspense>
+      </FestiveAtmosphereProvider>
     );
   }
-  return <App key={user.id} user={user} onSignOut={signOut} />;
+  return (
+    <FestiveAtmosphereProvider>
+      <App key={user.id} user={user} onSignOut={signOut} />
+    </FestiveAtmosphereProvider>
+  );
 };
