@@ -2,8 +2,8 @@ import React from 'react';
 import { Building2, ChevronsLeft, ChevronsRight, Moon, X } from 'lucide-react';
 import { Logo, SwitchTrack } from './ui';
 import { ReferButton } from './ReferButton';
-import { FestiveSurface } from './festive/FestiveAtmosphere';
-import { FestiveSettings } from './festive/FestiveControls';
+import { FestiveSurface } from '@handysolver/festive';
+import { FestiveSettings } from './FestiveSettings';
 import type { AppUser } from '../AuthGate';
 
 export type NavigationPage = 'dashboard' | 'patients' | 'insights' | 'follow-ups' | 'recordings' | 'settings';
