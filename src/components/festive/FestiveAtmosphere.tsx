@@ -13,7 +13,6 @@ type EntranceStage = 'entrance' | 'settled';
 interface FestiveThemeValue {
   activeFestival: ActiveFestival | null;
   headerBorderGradient: string;
-  buttonGlow: string;
   entranceStage: EntranceStage;
   isDark: boolean;
   celebration: Celebration | null;
@@ -28,7 +27,6 @@ interface FestiveThemeValue {
 const FestiveContext = createContext<FestiveThemeValue>({
   activeFestival: null,
   headerBorderGradient: '',
-  buttonGlow: '',
   entranceStage: 'settled',
   isDark: false,
   celebration: null,
@@ -166,7 +164,6 @@ export const FestiveAtmosphereProvider: React.FC<FestiveAtmosphereProviderProps>
     () => ({
       activeFestival: active,
       headerBorderGradient: active?.headerBorderGradient || '',
-      buttonGlow: active ? `transition-[color,background-color,box-shadow]! ${active.buttonGlow}` : '',
       entranceStage,
       isDark,
       celebration: active ? celebration : null,

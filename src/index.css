@@ -282,26 +282,6 @@ html.dark[data-festival] .festive-card:hover {
   box-shadow: 0 4px 20px color-mix(in srgb, var(--festive-accent) 16%, transparent);
 }
 
-/* The main button: a soft glow, and a glint that travels round its border */
-.festive-cta {
-  position: relative;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--festive-accent) 35%, transparent);
-}
-.festive-cta:hover {
-  box-shadow: var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000);
-}
-.festive-cta::before {
-  content: '';
-  position: absolute;
-  inset: -2px;
-  padding: 2px;
-  border-radius: 10px;
-  pointer-events: none;
-  background: linear-gradient(110deg, transparent 38%, var(--festive-accent) 46%, #fff 50%, var(--festive-accent) 54%, transparent 62%) 130% 0 / 260% 100%;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: festive-cta 4.5s ease-in-out infinite;
-}
-
 .festive-badge[data-festival='holi'] {
   border-color: transparent;
   background: linear-gradient(#fff, #fff) padding-box,
@@ -366,9 +346,6 @@ html.dark[data-festival] .festive-card:hover {
 @keyframes festive-silk-shine {
   to { transform: translateX(260%); }
 }
-@keyframes festive-cta {
-  55%, 100% { background-position: -30% 0; }
-}
 @keyframes festive-flame {
   50% { filter: drop-shadow(0 0 5px #f59e0b); }
 }
@@ -385,7 +362,6 @@ html.dark[data-festival] .festive-card:hover {
   .festive-silk-wave,
   .festive-silk-cloth,
   .festive-silk-cloth::after,
-  .festive-cta::before,
   .festive-badge .festive-motif,
   .festive-shimmer::before { animation: none !important; }
 }

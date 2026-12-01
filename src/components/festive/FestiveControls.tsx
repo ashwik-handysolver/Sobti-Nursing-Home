@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { PartyPopper, X } from 'lucide-react';
-import { Button, Dropdown, IconButton, SwitchTrack } from '../ui';
+import { Dropdown, IconButton, SwitchTrack } from '../ui';
 import { useFestiveTheme } from './FestiveAtmosphere';
 import { FestivalKind, FESTIVALS } from './festivals';
 
@@ -61,12 +61,6 @@ export const FestiveHeaderBadge: React.FC = () => {
       </IconButton>
     </div>
   );
-};
-
-// A Button with the festival's moving border sheen and hover aura; for a page's main call to action
-export const FestiveButton: React.FC<React.ComponentProps<typeof Button>> = ({ className = '', ...props }) => {
-  const { activeFestival, buttonGlow } = useFestiveTheme();
-  return <Button {...props} className={`${activeFestival ? 'festive-cta' : ''} ${buttonGlow} ${className}`} />;
 };
 
 const PREVIEW_OPTIONS = [

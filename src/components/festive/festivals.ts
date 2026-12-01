@@ -23,7 +23,6 @@ export interface FestivalTheme {
   badge: string;
   pill: string; // the badge's border and shadow
   headerBorderGradient: string;
-  buttonGlow: string;
 }
 
 export interface ActiveFestival extends FestivalTheme {
@@ -45,8 +44,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Season’s Greetings',
     pill: 'border-emerald-500 shadow-emerald-600/25',
     headerBorderGradient: 'from-emerald-700 via-emerald-500 to-emerald-700',
-    buttonGlow:
-      'hover:ring-2 hover:ring-emerald-600/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(16,185,129,0.4)]',
   },
   diwali: {
     accent: '#d97706',
@@ -58,8 +55,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Shubh Deepavali',
     pill: 'border-amber-500 shadow-amber-500/30',
     headerBorderGradient: 'from-amber-500 via-orange-500 to-amber-500',
-    buttonGlow:
-      'hover:ring-2 hover:ring-amber-600/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(245,158,11,0.4)]',
   },
   dussehra: {
     accent: '#ea580c',
@@ -71,8 +66,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Happy Dussehra',
     pill: 'border-orange-500 shadow-orange-500/30',
     headerBorderGradient: 'from-orange-600 via-amber-400 to-orange-600',
-    buttonGlow:
-      'hover:ring-2 hover:ring-orange-600/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(234,88,12,0.4)]',
   },
   'new-year': {
     accent: '#ca8a04',
@@ -84,8 +77,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Happy New Year',
     pill: 'border-yellow-500 shadow-yellow-500/30',
     headerBorderGradient: 'from-yellow-500 via-indigo-500 to-yellow-500',
-    buttonGlow:
-      'hover:ring-2 hover:ring-yellow-600/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(202,138,4,0.45)]',
   },
   'republic-day': {
     accent: '#f97316',
@@ -97,8 +88,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Happy Republic Day',
     pill: 'border-orange-400 shadow-orange-500/20',
     headerBorderGradient: TRICOLOUR,
-    buttonGlow:
-      'hover:ring-2 hover:ring-orange-600/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(234,88,12,0.4)]',
   },
   'independence-day': {
     accent: '#16a34a',
@@ -110,8 +99,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Independence Day',
     pill: 'border-green-600 shadow-green-600/20',
     headerBorderGradient: TRICOLOUR,
-    buttonGlow:
-      'hover:ring-2 hover:ring-green-700/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(34,197,94,0.4)]',
   },
   holi: {
     accent: '#db2777',
@@ -123,8 +110,6 @@ export const FESTIVALS: Record<FestivalKind, FestivalTheme> = {
     badge: 'Happy Holi',
     pill: 'shadow-pink-500/25', // the border is a gradient, in index.css
     headerBorderGradient: '', // likewise
-    buttonGlow:
-      'hover:ring-2 hover:ring-pink-600/40 hover:shadow-lg dark:hover:ring-0 dark:hover:shadow-[0_0_16px_rgba(219,39,119,0.45)]',
   },
 };
 

@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { AudioLines, Plus, Users } from 'lucide-react';
 import { ClientLead, MeetingRecording } from '../../types/meeting';
 import { Button, Card, Dropdown, EmptyState, muted, PageHeader, SearchInput } from '../ui';
-import { FestiveButton } from '../festive/FestiveControls';
 import { LEAD_FLAGS, LEAD_STAGES } from '../../utils/leads';
 import { suggestLostReason } from '../../utils/lostReasons';
 import { PatientFormModal } from '../patients/PatientFormModal';
@@ -170,10 +169,10 @@ export const PatientsView: React.FC<PatientsViewProps> = ({
                   <span>All recordings</span>
                 </Button>
               )}
-            <FestiveButton onClick={() => setForm({ mode: 'new' })}>
+            <Button onClick={() => setForm({ mode: 'new' })}>
               <Plus className="w-4 h-4" />
               <span>New patient</span>
-            </FestiveButton>
+            </Button>
             </div>
           </PageHeader>
 

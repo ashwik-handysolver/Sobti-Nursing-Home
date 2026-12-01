@@ -16,7 +16,6 @@ import {
   PageHeader,
   SearchInput,
 } from '../ui';
-import { FestiveButton } from '../festive/FestiveControls';
 
 interface RecordingsListViewProps {
   recordings: MeetingRecording[];
@@ -83,10 +82,10 @@ export const RecordingsListView: React.FC<RecordingsListViewProps> = ({
           title="No recordings yet"
           hint="Recordings are uploaded when you add a new patient."
           action={
-            <FestiveButton onClick={onAddPatient}>
+            <Button onClick={onAddPatient}>
               <UserPlus className="w-4 h-4" />
               <span>New patient</span>
-            </FestiveButton>
+            </Button>
           }
         />
       </div>
