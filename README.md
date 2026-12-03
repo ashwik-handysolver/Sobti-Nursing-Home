@@ -15,7 +15,9 @@ View your app in AI Studio: https://ai.studio/apps/cbe9a290-9b8e-41d1-92de-9c6e3
 
 1. Install dependencies:
    `npm install`
-2. Copy [.env.example](.env.example) to `.env.local` and set `GEMINI_API_KEY` to your Gemini API key
+2. Copy [.env.example](.env.example) to `.env.local` and set `ASSEMBLYAI_API_KEY` and `GEMINI_API_KEY`.
+   AssemblyAI turns each recording into a transcript, which the app shows straight away; Gemini
+   then analyses the transcript, trying the models in `GEMINI_MODELS` in order (see `.env.example`).
 3. Run the app:
    `npm run dev`
 

@@ -2,12 +2,13 @@ import React, { useState, useRef, useEffect } from 'react';
 import { UploadCloud, FileAudio, AlertCircle, X, Mic, MicOff, Square, Sparkles, Loader2 } from 'lucide-react';
 import { ClientLead, LanguageMode, MeetingRecording, ProcessingStage } from '../types/meeting';
 import { saveRecordingAudio } from '../utils/audioStore';
-import { buildAnalysisFields, requestAnalysis } from '../utils/analyzeRecording';
+import { buildAnalysisFields, requestTranscript } from '../utils/analyzeRecording';
 import { Avatar, Button, IconButton, muted, SegmentedControl } from './ui';
 
 interface AudioUploadZoneProps {
   mode?: 'upload' | 'record'; // upload a file, or record with the microphone
-  onProcessingSuccess: (recording: MeetingRecording) => void;
+  // The transcript is ready; the analysis carries on in the app, so the dialog can close
+  onProcessingSuccess: (recording: MeetingRecording, languageCode?: string | null) => void;
   clients?: ClientLead[];
   defaultLanguage?: LanguageMode;
   preSelectedClient?: ClientLead | null;
@@ -282,30 +283,24 @@ export const AudioUploadZone: React.FC<AudioUploadZoneProps> = ({
       setStage('transcribing');
       setProgressPercent(40);
 
-      progressTimerRef.current = window.setTimeout(() => {
-        setStage('analyzing');
-        setProgressPercent(70);
-      }, 3500);
-
-      const extracted = await requestAnalysis(selectedFile, {
-        filename: selectedFile.name,
+      const { transcript, languageCode, durationSeconds } = await requestTranscript(selectedFile, {
         mimeType: selectedFile.type || 'audio/mp3',
         languageMode,
         signal: abortControllerRef.current.signal,
       });
 
-      clearProgressTimer();
       setStage('generating');
-      setProgressPercent(95);
+      setProgressPercent(90);
 
-      const durationVal = fileDuration || 0;
+      const durationVal = fileDuration || Math.round(durationSeconds || 0);
       const durMin = Math.floor(durationVal / 60);
       const durSec = Math.floor(durationVal % 60);
       const newRecId = `rec-${Date.now()}`;
 
+      // Saved with its transcript straight away; the rest of the analysis fills in when Gemini is done
       const newRecording: MeetingRecording = {
         id: newRecId,
-        title: `${matchedClient.name} – ${extracted.consultationType || 'Consultation'}`,
+        title: `${matchedClient.name} – Consultation`,
         filename: selectedFile.name,
         uploadDate: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().replace('T', ' ').substring(0, 16),
         duration: durationVal,
@@ -313,17 +308,18 @@ export const AudioUploadZone: React.FC<AudioUploadZoneProps> = ({
         fileSizeFormatted: `${(selectedFile.size / (1024 * 1024)).toFixed(1)} MB`,
         languageMode,
         isDemo: false,
-        status: 'completed',
+        status: 'processing',
         // Separate object URL: the preview URL is revoked when this panel unmounts
         audioUrl: URL.createObjectURL(selectedFile),
         clientId: matchedClient.id,
         clientName: matchedClient.name,
-        ...buildAnalysisFields(extracted, {
+        ...buildAnalysisFields({}, {
           recordingId: newRecId,
           languageMode,
           clientId: matchedClient.id,
           filename: selectedFile.name,
         }),
+        transcript,
       };
 
       newRecording.audioPath = await saveRecordingAudio(newRecId, selectedFile);
@@ -331,7 +327,7 @@ export const AudioUploadZone: React.FC<AudioUploadZoneProps> = ({
       setProgressPercent(100);
       setStage('completed');
       setTimeout(() => {
-        onProcessingSuccess(newRecording);
+        onProcessingSuccess(newRecording, languageCode);
       }, 500);
     } catch (err: any) {
       clearProgressTimer();

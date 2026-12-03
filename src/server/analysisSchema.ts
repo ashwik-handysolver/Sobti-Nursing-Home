@@ -1,30 +1,30 @@
-// The exact shape Gemini must return for an analyzed recording. Passing it as the response schema
-// means a reply can't come back half-formed; the descriptions double as instructions for each field.
+// The exact shape Gemini's analysis must come back in, as a JSON Schema. Passing it to the model means a
+// reply can't come back half-formed; the descriptions double as instructions for each field.
+// The transcript is not part of it: that comes from AssemblyAI's speech-to-text.
 //
 // Server files are also compiled as a Vercel function, so their local imports need the ".js" extension.
-import { Type, type Schema } from '@google/genai';
 import { CLINIC_PROCEDURES, LEAD_SOURCES } from '../data/clinic.js';
 import { LOST_REASONS } from '../utils/lostReasons.js';
 
-const str = (description: string): Schema => ({ type: Type.STRING, description });
-const optionalStr = (description: string): Schema => ({ type: Type.STRING, nullable: true, description });
-const int = (description: string): Schema => ({ type: Type.INTEGER, description });
-const bool = (description: string): Schema => ({ type: Type.BOOLEAN, description });
-const list = (items: Schema, description?: string): Schema => ({ type: Type.ARRAY, items, description });
-const strings = (description: string): Schema => list({ type: Type.STRING }, description);
-const choice = (options: readonly string[], description: string, nullable = false): Schema => ({
-  type: Type.STRING,
-  enum: [...options],
-  nullable,
-  description,
-});
-// Every property is required unless listed as optional
-const obj = (properties: Record<string, Schema>, optional: string[] = [], description?: string): Schema => ({
-  type: Type.OBJECT,
+type Schema = Record<string, unknown>;
+
+const str = (description: string): Schema => ({ type: 'string', description });
+const optionalStr = (description: string): Schema => ({ type: ['string', 'null'], description });
+const int = (description: string): Schema => ({ type: 'integer', description });
+const bool = (description: string): Schema => ({ type: 'boolean', description });
+const list = (items: Schema, description?: string): Schema => ({ type: 'array', items, ...(description ? { description } : {}) });
+const strings = (description: string): Schema => list({ type: 'string' }, description);
+const choice = (options: readonly string[], description: string, nullable = false): Schema =>
+  nullable
+    ? { type: ['string', 'null'], enum: [...options, null], description }
+    : { type: 'string', enum: [...options], description };
+// Every property is listed as required, as strict structured output asks; optional ones can be null
+const obj = (properties: Record<string, Schema>, description?: string): Schema => ({
+  type: 'object',
   properties,
-  required: Object.keys(properties).filter((key) => !optional.includes(key)),
-  propertyOrdering: Object.keys(properties),
-  description,
+  required: Object.keys(properties),
+  additionalProperties: false,
+  ...(description ? { description } : {}),
 });
 
 const moment = {
@@ -34,15 +34,12 @@ const moment = {
 
 export const ANALYSIS_SCHEMA: Schema = obj({
   detectedLanguage: str('e.g. English, Hindi, or Hinglish - Hindi & English bilingual'),
-  transcript: list(
+  speakerNames: list(
     obj({
-      id: str('"t1", "t2", …'),
-      speaker: str('Name if stated in the audio, otherwise "Speaker 1", "Speaker 2"'),
-      timestamp: str('Start of the line, e.g. "00:15"'),
-      startSeconds: int('Start of the line in seconds'),
-      text: str('Exact verbatim text in the language spoken'),
-      isUnclear: bool('true when a word or name was muffled and marked "[unclear]"'),
-    })
+      label: str('The speaker exactly as written in the transcript, e.g. "Speaker 1"'),
+      name: str('Their name if it is said in the conversation, otherwise the label unchanged'),
+    }),
+    'One entry for each speaker in the transcript'
   ),
   summary: obj({
     executiveSummary: str('Two or three sentences on what the consultation covered and how it ended'),
@@ -103,48 +100,42 @@ export const ANALYSIS_SCHEMA: Schema = obj({
     negative: strings('What counts against, e.g. "Waiting for insurance pre-authorization"'),
   }),
   conversionBarriers: list(
-    obj(
-      {
-        id: str('"b-1", "b-2", …'),
-        category: choice(
-          [
-            'Price / Affordability',
-            'Procedure Hesitation',
-            'Information Request',
-            'Unanswered Questions',
-            'Timing / Availability',
-            'Unclear Next Step',
-            'Other',
-          ],
-          'The kind of concern'
-        ),
-        description: str('The specific concern, explained clearly'),
-        supportingExcerpt: optionalStr('Exact or near-exact quote from the conversation showing it'),
-        isExplicit: bool('true if the patient said it outright, false if inferred'),
-      },
-      ['supportingExcerpt']
-    )
+    obj({
+      id: str('"b-1", "b-2", …'),
+      category: choice(
+        [
+          'Price / Affordability',
+          'Procedure Hesitation',
+          'Information Request',
+          'Unanswered Questions',
+          'Timing / Availability',
+          'Unclear Next Step',
+          'Other',
+        ],
+        'The kind of concern'
+      ),
+      description: str('The specific concern, explained clearly'),
+      supportingExcerpt: optionalStr('Exact or near-exact quote from the conversation showing it, or null'),
+      isExplicit: bool('true if the patient said it outright, false if inferred'),
+    })
   ),
   patientGoal: str('Why the patient contacted or visited the clinic'),
   procedureDiscussed: str('Name and details of the procedure or service discussed'),
   patientHesitation: str('Key hesitation, fear or unanswered question the patient expressed, or empty string'),
   agreedNextSteps: strings('Clear next steps agreed during the conversation, most important first'),
   followUpMessage: str('Short WhatsApp message to the patient in their language, addressing their main concern and the next step'),
-  leadSignals: obj(
-    {
-      treatment: choice([...CLINIC_PROCEDURES, 'Other'], 'The clinic service this conversation is mainly about'),
-      leadSource: choice(LEAD_SOURCES, 'How the patient came to the clinic; null unless someone says so', true),
-      suggestedStage: choice(
-        ['Contacted', 'Consultation Booked', 'Consultation Completed', 'Converted'],
-        'Where this lead stands at the end of the conversation; null if unclear',
-        true
-      ),
-      lossReason: choice(
-        LOST_REASONS.filter((reason) => reason !== 'Unknown'),
-        'If this patient does not go ahead, the most likely reason; null if they showed no real hesitation',
-        true
-      ),
-    },
-    ['leadSource', 'suggestedStage', 'lossReason']
-  ),
+  leadSignals: obj({
+    treatment: choice([...CLINIC_PROCEDURES, 'Other'], 'The clinic service this conversation is mainly about'),
+    leadSource: choice(LEAD_SOURCES, 'How the patient came to the clinic; null unless someone says so', true),
+    suggestedStage: choice(
+      ['Contacted', 'Consultation Booked', 'Consultation Completed', 'Converted'],
+      'Where this lead stands at the end of the conversation; null if unclear',
+      true
+    ),
+    lossReason: choice(
+      LOST_REASONS.filter((reason) => reason !== 'Unknown'),
+      'If this patient does not go ahead, the most likely reason; null if they showed no real hesitation',
+      true
+    ),
+  }),
 });

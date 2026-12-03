@@ -35,7 +35,7 @@ import {
   saveFollowUps,
   saveRecordings,
 } from './lib/recordingsStore';
-import { buildAnalysisFields, requestAnalysis } from './utils/analyzeRecording';
+import { applySpeakerNames, buildAnalysisFields, requestAnalysis, requestTranscript } from './utils/analyzeRecording';
 import { normalizeLead, withAnalysis } from './utils/leads';
 import { notifyIfAway } from './utils/push';
 
@@ -114,7 +114,8 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [preSelectedClient, setPreSelectedClient] = useState<ClientLead | null>(null);
   const [openNewPatient, setOpenNewPatient] = useState(false);
-  const [reanalyzingId, setReanalyzingId] = useState<string | null>(null);
+  // Recordings whose analysis is running in this tab (one left 'processing' by a closed tab is not)
+  const [analyzingIds, setAnalyzingIds] = useState<string[]>([]);
 
   // Toast with optional undo
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -342,17 +343,77 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     setActivePage('patients');
   };
 
-  const handleProcessingSuccess = (newRecording: MeetingRecording) => {
-    setRecordings((prev) => [newRecording, ...prev]);
-    notifyIfAway('Analysis ready', newRecording.title, `/?recording=${encodeURIComponent(newRecording.id)}`);
+  // Gemini analyses a recording's transcript; until it is done the recording shows the transcript and
+  // placeholders for the rest. `previous` is what to put back if a re-analysis is undone.
+  const analyzeRecording = async (recording: MeetingRecording, languageCode?: string | null, previous?: MeetingRecording) => {
+    const recordingId = recording.id;
+    setAnalyzingIds((prev) => (prev.includes(recordingId) ? prev : [...prev, recordingId]));
+    // A first analysis, or a retry of one that failed, shows placeholders; a re-analysis keeps the old results in view
+    if (!previous) setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...r, status: 'processing', error: undefined } : r)));
+    try {
+      const extracted = await requestAnalysis(recording.transcript, {
+        filename: recording.filename,
+        languageMode: recording.languageMode,
+        languageCode,
+      });
+      const fields = buildAnalysisFields(extracted, {
+        recordingId,
+        languageMode: recording.languageMode,
+        clientId: recording.clientId,
+        filename: recording.filename,
+      });
+      const transcript = applySpeakerNames(recording.transcript, extracted.speakerNames);
+      const placeholderTitle = recording.clientName ? `${recording.clientName} – Consultation` : '';
 
-    // The lead picks up the new recording along with its estimate, concerns and next step
+      setRecordings((prev) =>
+        prev.map((r) =>
+          r.id === recordingId
+            ? {
+                ...r,
+                ...fields,
+                transcript,
+                status: 'completed',
+                error: undefined,
+                // A title typed by hand stays; the placeholder becomes e.g. "Asha – Cataract Evaluation"
+                title: r.title === placeholderTitle && fields.consultationType ? `${r.clientName} – ${fields.consultationType}` : r.title,
+              }
+            : r
+        )
+      );
+      if (recording.clientId) {
+        setClients((prev) => prev.map((c) => (c.id === recording.clientId ? withAnalysis(c, fields) : c)));
+      }
+      notifyIfAway(previous ? 'Analysis updated' : 'Analysis ready', recording.title, `/?recording=${encodeURIComponent(recordingId)}`);
+      if (previous) {
+        showToast('Analysis updated', () =>
+          setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...previous, audioUrl: r.audioUrl } : r)))
+        );
+      }
+    } catch (err: any) {
+      console.error('Analysis error:', err);
+      const message = err?.message || 'The consultation could not be analyzed.';
+      // A re-analysis that fails leaves the earlier results in place
+      setRecordings((prev) =>
+        prev.map((r) =>
+          r.id === recordingId ? (previous ? { ...r, status: previous.status } : { ...r, status: 'failed', error: message }) : r
+        )
+      );
+      showToast(message);
+    } finally {
+      setAnalyzingIds((prev) => prev.filter((id) => id !== recordingId));
+    }
+  };
+
+  // The transcript is ready: open the recording now, and let the analysis fill in behind it
+  const handleProcessingSuccess = (newRecording: MeetingRecording, languageCode?: string | null) => {
+    setRecordings((prev) => [newRecording, ...prev]);
+
     if (newRecording.clientId) {
       setClients((prev) =>
         prev.map((c) =>
           c.id === newRecording.clientId
             ? {
-                ...withAnalysis(c, newRecording),
+                ...c,
                 recordingIds: c.recordingIds.includes(newRecording.id)
                   ? c.recordingIds
                   : [newRecording.id, ...c.recordingIds],
@@ -365,6 +426,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
 
     closeUpload();
     handleSelectRecording(newRecording.id);
+    void analyzeRecording(newRecording, languageCode);
   };
 
   const handleDeleteRecording = (recordingId: string) => {
@@ -441,43 +503,33 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
   };
 
   // Runs the analysis again on the stored audio and replaces the previous results
+  // Analyses the saved transcript again; only a recording without one is transcribed again first
   const handleReanalyze = async (recordingId: string) => {
     const previous = recordings.find((r) => r.id === recordingId);
-    if (!previous || reanalyzingId) return;
+    if (!previous || analyzingIds.includes(recordingId)) return;
 
-    setReanalyzingId(recordingId);
-    try {
-      const audio = await loadRecordingAudio(recordingId);
-      if (!audio) {
-        showToast('The audio for this recording is no longer stored, so it cannot be re-analyzed.');
+    let recording = previous;
+    if (!previous.transcript.length) {
+      setAnalyzingIds((prev) => [...prev, recordingId]);
+      try {
+        const audio = await loadRecordingAudio(recordingId);
+        if (!audio) {
+          showToast('The audio for this recording is no longer stored, so it cannot be re-analyzed.');
+          return;
+        }
+        const { transcript } = await requestTranscript(audio, { mimeType: audio.type, languageMode: previous.languageMode });
+        recording = { ...previous, transcript };
+        setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...r, transcript } : r)));
+      } catch (err: any) {
+        console.error('Re-transcription error:', err);
+        showToast(err?.message || 'The recording could not be transcribed.');
         return;
+      } finally {
+        setAnalyzingIds((prev) => prev.filter((id) => id !== recordingId));
       }
-      const extracted = await requestAnalysis(audio, {
-        filename: previous.filename,
-        mimeType: audio.type,
-        languageMode: previous.languageMode,
-      });
-      const fields = buildAnalysisFields(extracted, {
-        recordingId,
-        languageMode: previous.languageMode,
-        clientId: previous.clientId,
-        filename: previous.filename,
-      });
-
-      setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...r, ...fields } : r)));
-      if (previous.clientId) {
-        setClients((prev) => prev.map((c) => (c.id === previous.clientId ? withAnalysis(c, fields) : c)));
-      }
-      notifyIfAway('Analysis updated', previous.title, `/?recording=${encodeURIComponent(recordingId)}`);
-      showToast('Analysis updated', () =>
-        setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...previous, audioUrl: r.audioUrl } : r)))
-      );
-    } catch (err: any) {
-      console.error('Re-analysis error:', err);
-      showToast(err?.message || 'The recording could not be re-analyzed.');
-    } finally {
-      setReanalyzingId(null);
     }
+    // Only a finished analysis is worth an undo
+    await analyzeRecording(recording, undefined, previous.status === 'completed' ? previous : undefined);
   };
 
   const setTaskStatus = (taskId: string, toggle: boolean) => {
@@ -647,7 +699,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
               onUpdateRecordingTasks={handleUpdateRecordingTasks}
               onUpdateRecording={handleUpdateRecording}
               onReanalyze={handleReanalyze}
-              isReanalyzing={reanalyzingId === currentRecording.id}
+              isReanalyzing={analyzingIds.includes(currentRecording.id)}
               onNavigateToPatient={handleOpenPatient}
               initialTranscriptSearch={transcriptSearchSeed}
             />

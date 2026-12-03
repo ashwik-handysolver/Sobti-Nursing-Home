@@ -19,6 +19,7 @@ import { TaskDraft, TaskEditor } from '../TaskEditor';
 import { EditButton, FormActions, LinesField, TextAreaField, TextField, fromLines, toLines } from '../EditForms';
 import { PitchReviewCard } from './PitchReview';
 import { NextActionCard } from '../recording/NextActionCard';
+import { AnalysisPending } from '../recording/AnalysisPending';
 import { exportMeetingAsMarkdown } from '../../utils/exportUtils';
 import { describeDue } from '../../utils/tasks';
 import { concernsOf } from '../../utils/conversion';
@@ -116,7 +117,13 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
   const [transcriptSearch, setTranscriptSearch] = useState(initialTranscriptSearch);
   const [editingTaskId, setEditingTaskId] = useState<string | 'new' | null>(null);
   const [focusedSegmentId, setFocusedSegmentId] = useState<string | null>(null);
-  const [tab, setTab] = useState<DetailTab>(initialTranscriptSearch ? 'transcript' : 'overview');
+  // A recording still being analysed opens on its transcript, the part that is ready
+  const [tab, setTab] = useState<DetailTab>(
+    initialTranscriptSearch || recording.status === 'processing' ? 'transcript' : 'overview'
+  );
+  // 'processing' left behind by a closed tab, or a failed analysis, needs another run
+  const isAnalyzing = isReanalyzing && recording.status === 'processing';
+  const analysisPending = recording.status === 'processing' || recording.status === 'failed';
   const [isEditingTranscript, setIsEditingTranscript] = useState(false);
 
   // Which part of the analysis is being corrected by hand, and the text typed so far
@@ -441,7 +448,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
         </div>
       </header>
 
-      {isReanalyzing && (
+      {isReanalyzing && !analysisPending && (
         <div className="px-4 py-2.5 rounded-lg border border-blue-200 dark:border-blue-500/40 bg-blue-50 dark:bg-blue-500/10 text-sm text-gray-800 dark:text-gray-200" role="status">
           Re-analyzing this recording. This can take a minute; the results below will be replaced when it finishes.
         </div>
@@ -459,7 +466,16 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
 
       <Tabs<DetailTab> value={tab} onChange={setTab} options={tabs} aria-label="Recording sections" />
 
-      {tab === 'overview' && (
+      {(tab === 'overview' || tab === 'pitch') && analysisPending && (
+        <AnalysisPending
+          analyzing={isAnalyzing}
+          error={recording.error}
+          onRetry={onReanalyze && !recording.isDemo ? () => onReanalyze(recording.id) : undefined}
+          onOpenTranscript={() => setTab('transcript')}
+        />
+      )}
+
+      {tab === 'overview' && !analysisPending && (
         <div className="space-y-5">
           <NextActionCard
             recording={recording}
@@ -606,7 +622,7 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
         </div>
       )}
 
-      {tab === 'pitch' && <PitchReviewCard pitch={recording.pitchAnalysis} onJump={jumpToSeconds} />}
+      {tab === 'pitch' && !analysisPending && <PitchReviewCard pitch={recording.pitchAnalysis} onJump={jumpToSeconds} />}
 
       {tab === 'transcript' && (
         <Panel

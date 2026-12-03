@@ -1,4 +1,4 @@
-import { LanguageMode, MeetingRecording } from '../types/meeting';
+import { LanguageMode, MeetingRecording, TranscriptSegment } from '../types/meeting';
 import { CLINIC_PROCEDURES, LEAD_SOURCES } from '../data/clinic';
 import { LEAD_STAGES } from './leads';
 import { LOST_REASONS } from './lostReasons';
@@ -10,7 +10,7 @@ const pick = <T extends string>(value: unknown, options: readonly T[]): T | unde
 // The parts of a recording that come from the AI analysis
 export type AnalysisFields = Pick<
   MeetingRecording,
-  'detectedLanguage' | 'transcript' | 'summary' | 'tasks' | 'plan' | 'decisions'
+  'detectedLanguage' | 'summary' | 'tasks' | 'plan' | 'decisions'
 > &
   Partial<MeetingRecording>;
 
@@ -22,35 +22,74 @@ const blobToBase64 = (blob: Blob): Promise<string> =>
     reader.readAsDataURL(blob);
   });
 
-// Sends audio to the server for analysis and returns the raw result
-export async function requestAnalysis(
-  audio: Blob,
-  options: { filename: string; mimeType?: string; languageMode: LanguageMode; signal?: AbortSignal }
-): Promise<any> {
-  const audioBase64 = await blobToBase64(audio);
-
-  const response = await fetch('/api/process-audio', {
+async function post(path: string, body: unknown, signal: AbortSignal | undefined, failure: string) {
+  const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      audioBase64,
-      mimeType: options.mimeType || audio.type || 'audio/mp3',
-      filename: options.filename,
-      languagePreference: options.languageMode,
-    }),
-    signal: options.signal,
+    body: JSON.stringify(body),
+    signal,
   });
-
   if (!response.ok) {
     const errJson = await response.json().catch(() => ({}));
     throw new Error(errJson.error || `Server error (${response.status}): ${response.statusText}`);
   }
-
   const resData = await response.json();
-  if (!resData.success || !resData.data) {
-    throw new Error(resData.error || 'The recording could not be analyzed.');
-  }
+  if (!resData.success || !resData.data) throw new Error(resData.error || failure);
   return resData.data;
+}
+
+export interface TranscriptionResult {
+  transcript: TranscriptSegment[];
+  languageCode?: string | null;
+  durationSeconds?: number | null;
+}
+
+// Step 1: the server has AssemblyAI turn the recording into a transcript
+export async function requestTranscript(
+  audio: Blob,
+  options: { mimeType?: string; languageMode: LanguageMode; signal?: AbortSignal }
+): Promise<TranscriptionResult> {
+  const data = await post(
+    '/api/transcribe',
+    {
+      audioBase64: await blobToBase64(audio),
+      mimeType: options.mimeType || audio.type || 'audio/mp3',
+      languagePreference: options.languageMode,
+    },
+    options.signal,
+    'The recording could not be transcribed.'
+  );
+  return { ...data, transcript: Array.isArray(data.transcript) ? data.transcript : [] };
+}
+
+// Step 2: the server has Gemini analyse the transcript, and returns the raw result
+export function requestAnalysis(
+  transcript: TranscriptSegment[],
+  options: { filename: string; languageMode: LanguageMode; languageCode?: string | null; signal?: AbortSignal }
+): Promise<any> {
+  return post(
+    '/api/analyze',
+    {
+      transcript: transcript.map(({ speaker, timestamp, text }) => ({ speaker, timestamp, text })),
+      filename: options.filename,
+      languagePreference: options.languageMode,
+      languageCode: options.languageCode || undefined,
+    },
+    options.signal,
+    'The consultation could not be analyzed.'
+  );
+}
+
+// Puts the names Gemini heard ("Dr. Sharma") in place of "Speaker 1"; a speaker without one keeps theirs
+export function applySpeakerNames(transcript: TranscriptSegment[], speakerNames: unknown): TranscriptSegment[] {
+  if (!Array.isArray(speakerNames)) return transcript;
+  const names = new Map<string, string>();
+  for (const entry of speakerNames) {
+    const label = typeof entry?.label === 'string' ? entry.label.trim() : '';
+    const name = typeof entry?.name === 'string' ? entry.name.trim().slice(0, 60) : '';
+    if (label && name) names.set(label, name);
+  }
+  return transcript.map((seg) => (names.has(seg.speaker) ? { ...seg, speaker: names.get(seg.speaker)! } : seg));
 }
 
 // Turns the raw result into clean recording fields, dropping anything malformed
@@ -123,7 +162,6 @@ export function buildAnalysisFields(
     procedureDiscussed: extracted.procedureDiscussed || undefined,
     patientHesitation: extracted.patientHesitation || undefined,
     agreedNextSteps: extracted.agreedNextSteps || undefined,
-    transcript: extracted.transcript || [],
     summary: extracted.summary || {
       executiveSummary: '',
       keyTopics: [],

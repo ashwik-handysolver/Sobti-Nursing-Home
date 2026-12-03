@@ -1,146 +1,168 @@
-﻿import { GoogleGenAI, FileState, createPartFromUri } from '@google/genai';
-import type { IncomingMessage, ServerResponse } from 'http';
+﻿import type { IncomingMessage, ServerResponse } from 'http';
 import { ANALYSIS_SCHEMA } from './analysisSchema.js';
+import { AssemblyAIError, checkKey as checkAssemblyAIKey, forget, transcribe, transcriptForApp } from './assemblyai.js';
+import { checkKey as checkGeminiKey, GeminiError, generate } from './gemini.js';
 
-const MODEL = 'gemini-3.8-flash';
-// Optional second model to try when the main one stays overloaded, e.g. GEMINI_FALLBACK_MODEL=gemini-2.5-flash
-const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || '';
+// A recording is handled in two requests, so the app can show the transcript while the analysis runs:
+// /api/transcribe (AssemblyAI speech-to-text) and /api/analyze (Gemini, from that transcript).
 
-// Gemini sometimes answers 503 "high demand" (or 500/504) for a short while; these are worth retrying
-function isTemporaryGeminiError(err: any): boolean {
-  const status = Number(err?.status ?? err?.code ?? err?.error?.code);
+// The Gemini models to try, in order. The busiest one goes last, so a busy spell costs as little time as
+// possible. Set GEMINI_MODELS (comma-separated) to change them; GEMINI_MODEL and GEMINI_FALLBACK_MODEL,
+// if set instead, still work as a first and second choice.
+const DEFAULT_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-flash-lite-latest', // an alias Google keeps current, so it survives model retirements
+  'gemini-3.5-flash',
+];
+const fromEnv = (value?: string) => (value || '').split(',').map((m) => m.trim()).filter(Boolean);
+const MODELS = [
+  ...new Set(
+    fromEnv(process.env.GEMINI_MODELS).length
+      ? fromEnv(process.env.GEMINI_MODELS)
+      : process.env.GEMINI_MODEL?.trim()
+        ? [...fromEnv(process.env.GEMINI_MODEL), ...fromEnv(process.env.GEMINI_FALLBACK_MODEL)]
+        : DEFAULT_MODELS
+  ),
+];
+const MODEL = MODELS[0];
+
+// The keys come only from the server's environment (.env.local), never from the browser
+const assemblyAIKey = () => process.env.ASSEMBLYAI_API_KEY?.trim() || '';
+const geminiKey = () => process.env.GEMINI_API_KEY?.trim() || '';
+const NO_ASSEMBLYAI_KEY = 'No AssemblyAI API key is set. Add ASSEMBLYAI_API_KEY to .env.local on the server and restart the app.';
+const NO_GEMINI_KEY = 'No Gemini API key is set. Add GEMINI_API_KEY to .env.local on the server and restart the app.';
+
+// Busy or briefly failing; worth retrying
+function isTemporaryError(err: any): boolean {
+  const status = Number(err?.status);
   const message = String(err?.message || '');
   return (
-    [500, 502, 503, 504].includes(status) ||
-    /\b(500|502|503|504)\b|UNAVAILABLE|overloaded|high demand|INTERNAL|DEADLINE_EXCEEDED|try again later/i.test(message)
+    [500, 502, 503, 504, 529].includes(status) ||
+    /\b(500|502|503|504)\b|UNAVAILABLE|overloaded|high demand|DEADLINE_EXCEEDED|try again later/i.test(message)
   );
 }
 
 function isQuotaError(err: any): boolean {
-  const status = Number(err?.status ?? err?.code ?? err?.error?.code);
-  return status === 429 || /\b429\b|RESOURCE_EXHAUSTED|exceeded your current quota/i.test(String(err?.message || ''));
+  return Number(err?.status) === 429 || /\b429\b|RESOURCE_EXHAUSTED|exceeded your current quota/i.test(String(err?.message || ''));
 }
 
-const sleep =(ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The whole request must finish before the hosting platform cuts it off (Vercel: maxDuration 300 s in
-// vercel.json), so Gemini work gets this much time in total, leaving room to send the reply
-const REQUEST_BUDGET_MS = Number(process.env.GEMINI_RETRY_BUDGET_MS) || 270_000;
+// Each request must finish before the hosting platform cuts it off (Vercel: maxDuration 300 s in
+// vercel.json), so it gets this much time in total, leaving room to send the reply
+const REQUEST_BUDGET_MS = Number(process.env.ANALYSIS_TIME_BUDGET_MS) || 270_000;
 // A single Gemini call that has not answered after this long is treated as busy and retried/switched
 const ATTEMPT_TIMEOUT_MS = 120_000;
 // Don't start an attempt with less time than this left; it would only be cut off
 const MIN_ATTEMPT_MS = 20_000;
 
-class GeminiTimeoutError extends Error {
+class TimeoutError extends Error {
   status = 504;
   constructor() {
     super('DEADLINE_EXCEEDED: Gemini did not answer in time');
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new GeminiTimeoutError()), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
+// A model this key cannot use: a wrong or retired name, or one not open to this account
+function isUnavailableModel(err: any): boolean {
+  return Number(err?.status) === 404 || /NOT_FOUND|is not found|no longer available|not supported for/i.test(String(err?.message || ''));
 }
 
-// Retries temporary failures (including calls that hang) with growing pauses, then tries the fallback
-// model. With a fallback set, the main model gets one quick retry before switching. Everything stays
-// within `deadline` (a Date.now() timestamp), so the request ends with a clear message instead of a 504.
-async function withGeminiRetry<T>(
-  run: (model: string) => Promise<T>,
-  deadline = Date.now() + REQUEST_BUDGET_MS
-): Promise<T> {
-  const models = FALLBACK_MODEL && FALLBACK_MODEL !== MODEL ? [MODEL, FALLBACK_MODEL] : [MODEL];
-  let lastError: unknown = new GeminiTimeoutError();
-  for (const model of models) {
-    const delays = model === MODEL && models.length > 1 ? [2000] : [2000, 4000, 8000];
-    for (let attempt = 0; attempt <= delays.length; attempt++) {
+// Pauses before going round the list again, when every model was busy
+const ROUND_PAUSES_MS = [3000, 8000];
+
+// Tries each model in order, moving to the next the moment one is busy, out of quota, too slow or
+// unavailable; when all of them were busy, pauses and goes round again. Everything stays within
+// `deadline` (a Date.now() timestamp), so the request ends with a clear message instead of a 504.
+// Any other error, such as a rejected key or schema, stops at once: another model would not help.
+async function withRetry<T>(run: (model: string, signal: AbortSignal) => Promise<T>, deadline: number): Promise<T> {
+  let lastError: unknown = new TimeoutError();
+  let usable = MODELS;
+  for (let round = 0; round <= ROUND_PAUSES_MS.length && usable.length; round++) {
+    if (round > 0) {
+      const wait = ROUND_PAUSES_MS[round - 1] + Math.round(Math.random() * 500);
+      if (deadline - Date.now() < wait + MIN_ATTEMPT_MS) break;
+      console.warn(`Every Gemini model was busy; trying again in ${wait} ms`);
+      await sleep(wait);
+    }
+    const stillUsable: string[] = [];
+    for (const model of usable) {
       const remaining = deadline - Date.now();
       if (remaining < MIN_ATTEMPT_MS) throw lastError;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(ATTEMPT_TIMEOUT_MS, remaining));
       try {
-        return await withTimeout(run(model), Math.min(ATTEMPT_TIMEOUT_MS, remaining));
-      } catch (err) {
-        if (model !== MODEL && !isTemporaryGeminiError(err)) {
-          // A misconfigured fallback (wrong name, retired model) must not hide the real "busy" error
-          console.error(`Fallback model ${model} cannot be used; check GEMINI_FALLBACK_MODEL:`, err);
-          throw lastError;
+        return await run(model, controller.signal);
+      } catch (err: any) {
+        const error = controller.signal.aborted ? new TimeoutError() : err;
+        if (isUnavailableModel(error)) {
+          console.error(`Gemini model ${model} cannot be used with this key; skipping it:`, String(error?.message || error));
+          // Its message is kept only if nothing better comes along
+          if (lastError instanceof TimeoutError) lastError = error;
+          continue;
         }
-        lastError = err;
-        // Out of quota on the main model: retrying won't help, so go straight to the fallback
-        if (model === MODEL && models.length > 1 && isQuotaError(err)) {
-          console.warn(`Gemini (${model}) is out of quota; trying ${FALLBACK_MODEL}`);
-          break;
-        }
-        if (!isTemporaryGeminiError(err)) throw err;
-        if (attempt < delays.length) {
-          const wait = delays[attempt] + Math.round(Math.random() * 500);
-          console.warn(`Gemini (${model}) is busy; retrying in ${wait} ms`);
-          await sleep(wait);
-        }
+        if (!isTemporaryError(error) && !isQuotaError(error)) throw error;
+        lastError = error;
+        stillUsable.push(model);
+        console.warn(`Gemini (${model}) is ${isQuotaError(error) ? 'out of quota' : 'busy'}; trying the next model`);
+      } finally {
+        clearTimeout(timer);
       }
     }
-    if (model !== models[models.length - 1]) console.warn(`Gemini (${model}) stayed busy; trying ${FALLBACK_MODEL}`);
+    usable = stillUsable;
   }
   throw lastError;
 }
 
-// The Gemini key comes only from the server's environment (.env.local), never from the browser
-function resolveApiKey(_req: IncomingMessage): { key?: string; source: 'server' | 'none' } {
-  const serverKey = process.env.GEMINI_API_KEY?.trim();
-  return serverKey ? { key: serverKey, source: 'server' } : { source: 'none' };
-}
-
 // Used only if Gemini turns the enforced schema down: the same shape, described in the prompt instead
-const SCHEMA_AS_TEXT = `Return one JSON object with exactly this structure. It is given as a schema: the type of each field, its allowed values, and what it should contain.
+const SCHEMA_AS_TEXT = `Return one JSON object with exactly this structure. It is given as a JSON Schema: the type of each field, its allowed values, and what it should contain.
 ${JSON.stringify(ANALYSIS_SCHEMA)}`;
 
-// True when the request failed because of the schema itself rather than the key, quota or audio
+// True when the request failed because of the schema itself rather than the key, quota or transcript
 function isSchemaRejection(err: any): boolean {
   const message = String(err?.message || '');
-  return /INVALID_ARGUMENT|response_?schema|too many states/i.test(message) && !/API key/i.test(message);
+  return /INVALID_ARGUMENT|response_?json_?schema|schema|too many states/i.test(message) && !/API key/i.test(message);
 }
 
-const NO_KEY_MESSAGE = 'No Gemini API key is set. Add GEMINI_API_KEY to .env.local on the server and restart the app.';
+// AssemblyAI's errors, as one clear sentence
+function describeTranscriptionError(err: any): string {
+  const status = Number(err?.status);
+  const message = String(err?.message || '');
+  if (status === 401 || /invalid api key|unauthori|authentication/i.test(message)) {
+    return 'The AssemblyAI API key was rejected. Check ASSEMBLYAI_API_KEY in .env.local.';
+  }
+  if (status === 402 || /insufficient|balance|credit|payment/i.test(message)) {
+    return 'The AssemblyAI account is out of credit. Add credit or a payment method in the AssemblyAI dashboard.';
+  }
+  if (status === 429) return 'AssemblyAI is limiting requests right now. Please try again in a minute.';
+  if (status >= 500) return 'AssemblyAI is having trouble right now. Please try again in a few minutes.';
+  return message || 'The recording could not be transcribed.';
+}
 
-// Gemini reports a bad key as a long JSON blob; turn it into one clear sentence
-function describeGeminiError(err: any, fallback: string): string {
+// Gemini reports problems as long JSON; turn them into one clear sentence
+function describeGeminiError(err: any): string {
   const message = String(err?.message || '');
   if (/API key not valid|API_KEY_INVALID|PERMISSION_DENIED|UNAUTHENTICATED/i.test(message)) {
     return 'The Gemini API key was rejected. Check GEMINI_API_KEY in .env.local.';
   }
-  if (isTemporaryGeminiError(err)) {
+  if (isTemporaryError(err)) {
     return 'Gemini is very busy right now and did not respond after several tries. This usually clears within a few minutes; please try again shortly.';
   }
-  if (/RESOURCE_EXHAUSTED|quota/i.test(message)) {
+  if (isQuotaError(err)) {
     return 'The Gemini API key has run out of quota. Check your plan and billing with Google.';
   }
   if (/NOT_FOUND|is not found|not supported/i.test(message)) {
-    return `The Gemini model is not available for this API key (${message.slice(0, 200)}). Check GEMINI_FALLBACK_MODEL and the model name.`;
+    return `The Gemini model is not available for this API key (${message.slice(0, 200)}). Check GEMINI_MODELS.`;
   }
-  return message || fallback;
-}
-
-function getAIClient(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  return message || 'The consultation could not be analyzed.';
 }
 
 // Client accepts audio files up to 45MB; base64 encoding inflates that by ~4/3
 const MAX_AUDIO_BYTES = 45 * 1024 * 1024;
 const MAX_BODY_BYTES = Math.ceil((MAX_AUDIO_BYTES * 4) / 3) + 1024 * 1024;
-// Gemini caps inline request payloads at ~20MB, so larger audio goes through the Files API
-const INLINE_AUDIO_LIMIT_BYTES = 12 * 1024 * 1024;
+// A transcript longer than this is not a consultation (about ten hours of talk)
+const MAX_TRANSCRIPT_CHARS = 600_000;
 
 // Helper to parse JSON body with large payload support
 function readJsonBody(req: IncomingMessage): Promise<any> {
@@ -183,100 +205,15 @@ function sendJson(res: ServerResponse, statusCode: number, data: any) {
   res.end(JSON.stringify(data));
 }
 
-// Uploads large audio through the Gemini Files API and waits until it is ready to use
-async function uploadAudioFile(ai: GoogleGenAI, audio: Buffer, mimeType: string) {
-  let file = await ai.files.upload({
-    file: new Blob([new Uint8Array(audio)], { type: mimeType }),
-    config: { mimeType },
-  });
-
-  const deadline = Date.now() + 120_000;
-  while (file.state === FileState.PROCESSING) {
-    if (Date.now() > deadline) {
-      throw new Error('Timed out waiting for Gemini to process the uploaded audio file.');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    file = await ai.files.get({ name: file.name! });
-  }
-
-  if (file.state === FileState.FAILED || !file.uri) {
-    throw new Error('Gemini could not process the uploaded audio file.');
-  }
-  return file;
-}
-
-export async function handleApiRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-  const url = req.url?.split('?')[0] || '';
-
-  // Health check
-  if (url === '/api/health' && req.method === 'GET') {
-    const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 5);
-    sendJson(res, 200, {
-      status: 'ok',
-      hasGeminiKey: hasKey,
-      model: MODEL,
-      version: '1.0.0',
-    });
-    return true;
-  }
-
-  // Check that a key works, without analyzing anything
-  if (url === '/api/test-key' && req.method === 'POST') {
-    const { key, source } = resolveApiKey(req);
-    if (!key) {
-      sendJson(res, 400, { ok: false, error: NO_KEY_MESSAGE });
-      return true;
-    }
-    try {
-      await getAIClient(key).models.get({ model: MODEL });
-      sendJson(res, 200, { ok: true, source, model: MODEL });
-    } catch (err: any) {
-      sendJson(res, 400, { ok: false, source, error: describeGeminiError(err, 'The key could not be verified.') });
-    }
-    return true;
-  }
-
-  // Process Audio
-  if (url === '/api/process-audio' && req.method === 'POST') {
-    // One time budget for the whole analysis (upload, retries, schema fallback)
-    const deadline = Date.now() + REQUEST_BUDGET_MS;
-    try {
-      const body = await readJsonBody(req);
-      const { audioBase64, mimeType, filename, languagePreference } = body;
-
-      if (!audioBase64 || !mimeType) {
-        sendJson(res, 400, {
-          error: 'Missing required audio data (audioBase64 and mimeType are required).',
-        });
-        return true;
-      }
-
-      const { key: apiKey } = resolveApiKey(req);
-      if (!apiKey) {
-        sendJson(res, 400, { error: NO_KEY_MESSAGE });
-        return true;
-      }
-
-      const ai = getAIClient(apiKey);
-
-      const langPrompt =
-        languagePreference === 'hi'
-          ? 'Language preference is Hindi. Transcribe Hindi speech accurately in Devanagari script, preserving any English technical terms in Latin script.'
-          : languagePreference === 'en'
-          ? 'Language preference is English.'
-          : 'Language preference is Automatic detection. Accurately detect if speakers speak English, Hindi, or a mix of Hindi and English (Hinglish). Transcribe pure Hindi phrases in Devanagari script, while keeping English technical terms, brand names, and English clauses in English. Do not force everything into pure English.';
-
-      const systemInstruction = `You are MeetMind AI, a multilingual assistant that analyzes recorded patient consultations for an eye clinic.
-Your task is to transcribe the recording and extract what the clinic needs to follow up with this patient.
+const SYSTEM_INSTRUCTION = `You are MeetMind AI, a multilingual assistant that analyzes recorded patient consultations for an eye clinic.
+You are given the transcript of the recording, one line per turn: its time, its speaker, and what was said. Extract what the clinic needs to follow up with this patient.
 Supported languages: English, Hindi, and Hinglish (conversations where speakers switch between Hindi and English within the same sentence).
 
 CRITICAL RULES:
-1. TRANSCRIPT ACCURACY:
-- Transcribe verbatim what was spoken.
-- If a sentence is spoken in Hindi or Hinglish, preserve the spoken language! Do not translate the entire transcript into English unless explicitly told. Use Devanagari script for Hindi words and standard Latin alphabet for English technical terms, metrics, and acronyms.
-- Identify distinct speakers (e.g., "Speaker 1", "Speaker 2", or actual names if stated in audio).
-- Provide accurate relative timestamps (e.g., "00:00", "00:15", "01:30") and approximate startSeconds number.
-- If a word or name is muffled or uncertain, mark it clearly with "[unclear]" and set isUnclear: true rather than inventing content.
+1. TRANSCRIPT:
+- The transcript is machine-made. Read past small recognition mistakes, but never invent anything that was not said.
+- speakerNames: one entry per speaker in the transcript. label is the speaker exactly as written in the transcript (e.g. "Speaker 1"); name is the person's name if it is said in the conversation (for example "Dr. Sharma", or the patient introducing themselves), otherwise the label unchanged.
+- Whenever you refer to a moment (timestamp and seconds), use the time of the transcript line it comes from.
 
 2. SUMMARY:
 - Executive summary of the consultation in two or three sentences.
@@ -298,7 +235,7 @@ CRITICAL RULES:
 4. CONVERSION TIMELINE:
 - Track how likely the patient is to go ahead as the conversation unfolds, on the same 0-100 scale as estimatedConversionChance.
 - Give 4 to 12 points in time order: the first at the start of the conversation, then one at each moment the likelihood clearly rose or fell, and the last one equal to estimatedConversionChance.
-- Each point needs the timestamp and seconds of the transcript line that caused the change, and a reason of at most 15 words grounded in what was said. Do not invent swings the audio does not support.
+- Each point needs the timestamp and seconds of the transcript line that caused the change, and a reason of at most 15 words grounded in what was said. Do not invent swings the conversation does not support.
 
 5. CONSULTATION REVIEW:
 - This is a clinical consultation at an eye clinic, led by a doctor and sometimes a patient counsellor. It is not a sales call. Review how the doctor or counsellor handled the conversation, as constructive coaching from a senior colleague.
@@ -323,96 +260,162 @@ CRITICAL RULES:
 
 Output MUST be strictly valid JSON matching the requested schema. No markdown wrapping outside the JSON.`;
 
-      const now = new Date();
-      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+const LANGUAGE_NOTE: Record<string, string> = {
+  hi: 'Language preference: Hindi.',
+  en: 'Language preference: English.',
+};
 
-      const promptText = `${langPrompt}
-Today's date: ${today} (${now.toLocaleDateString('en-US', { weekday: 'long' })})
-File name: "${filename || 'meeting-audio'}"
+// The saved transcript, as Gemini reads it: one line per turn
+function transcriptText(lines: unknown): string {
+  if (!Array.isArray(lines)) return '';
+  return lines
+    .filter((l: any) => l && typeof l.text === 'string' && l.text.trim())
+    .map((l: any) => `[${String(l.timestamp || '00:00')}] ${String(l.speaker || 'Speaker').trim()}: ${l.text.trim()}`)
+    .join('\n');
+}
 
-Analyze this audio file thoroughly and return the complete JSON object.`;
+export async function handleApiRequest(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const url = req.url?.split('?')[0] || '';
 
-      const audioBuffer = Buffer.from(audioBase64, 'base64');
-      if (audioBuffer.length > MAX_AUDIO_BYTES) {
-        sendJson(res, 413, {
-          error: 'Audio file exceeds the maximum supported size of 45MB.',
-        });
+  // Health check
+  if (url === '/api/health' && req.method === 'GET') {
+    const hasAssemblyAIKey = assemblyAIKey().length > 5;
+    const hasGeminiKey = geminiKey().length > 5;
+    sendJson(res, 200, {
+      status: 'ok',
+      hasApiKey: hasAssemblyAIKey && hasGeminiKey,
+      hasAssemblyAIKey,
+      hasGeminiKey,
+      model: MODEL,
+      version: '2.0.0',
+    });
+    return true;
+  }
+
+  // Check that both keys work, without transcribing or analyzing anything
+  if (url === '/api/test-key' && req.method === 'POST') {
+    const problems: string[] = [];
+    if (!assemblyAIKey()) problems.push(NO_ASSEMBLYAI_KEY);
+    else await checkAssemblyAIKey(assemblyAIKey()).catch((err) => problems.push(describeTranscriptionError(err)));
+    if (!geminiKey()) problems.push(NO_GEMINI_KEY);
+    else await checkGeminiKey(geminiKey(), MODEL).catch((err) => problems.push(describeGeminiError(err)));
+    sendJson(res, problems.length ? 400 : 200, problems.length ? { ok: false, error: problems.join(' ') } : { ok: true, source: 'server', model: MODEL });
+    return true;
+  }
+
+  // Step 1: the recording becomes a transcript
+  if (url === '/api/transcribe' && req.method === 'POST') {
+    const deadline = Date.now() + REQUEST_BUDGET_MS;
+    const key = assemblyAIKey();
+    let transcriptId = '';
+    try {
+      const { audioBase64, mimeType, languagePreference } = await readJsonBody(req);
+      if (!audioBase64 || !mimeType) {
+        sendJson(res, 400, { error: 'Missing required audio data (audioBase64 and mimeType are required).' });
+        return true;
+      }
+      if (!key) {
+        sendJson(res, 400, { error: NO_ASSEMBLYAI_KEY });
+        return true;
+      }
+      const audio = Buffer.from(audioBase64, 'base64');
+      if (audio.length > MAX_AUDIO_BYTES) {
+        sendJson(res, 413, { error: 'Audio file exceeds the maximum supported size of 45MB.' });
         return true;
       }
 
-      let uploadedFileName: string | undefined;
-      let audioPart;
-      if (audioBuffer.length > INLINE_AUDIO_LIMIT_BYTES) {
-        const file = await uploadAudioFile(ai, audioBuffer, mimeType);
-        uploadedFileName = file.name;
-        audioPart = createPartFromUri(file.uri!, file.mimeType || mimeType);
-      } else {
-        audioPart = {
-          inlineData: {
-            mimeType,
-            data: audioBase64,
-          },
-        };
+      const transcription = await transcribe(key, audio, String(languagePreference || 'auto'), deadline, (id) => {
+        transcriptId = id;
+      });
+      if (!transcription.utterances.length) {
+        sendJson(res, 422, { error: 'No speech was found in this recording. Check that it has the conversation in it.' });
+        return true;
       }
-
-      const analyze = (enforceSchema: boolean) =>
-        withGeminiRetry((model) =>
-          ai.models.generateContent({
-          model,
-          contents: {
-            parts: [audioPart, { text: enforceSchema ? promptText : `${promptText}\n\n${SCHEMA_AS_TEXT}` }],
-          },
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-            ...(enforceSchema ? { responseSchema: ANALYSIS_SCHEMA } : {}),
-          },
-        }),
-        deadline
-        );
-      let response;
-      try {
-        try {
-          response = await analyze(true);
-        } catch (err) {
-          if (!isSchemaRejection(err)) throw err;
-          console.warn('Gemini rejected the response schema; retrying with it described in the prompt:', err);
-          response = await analyze(false);
-        }
-      } finally {
-        if (uploadedFileName) {
-          ai.files.delete({ name: uploadedFileName }).catch((e) => {
-            console.warn('Failed to delete uploaded audio from Gemini Files:', e);
-          });
-        }
-      }
-
-      console.log(`Analysis answered by ${response.modelVersion || 'unknown model'}`);
-      const responseText = response.text;
-      if (!responseText) {
-        throw new Error('Gemini model returned an empty response. Audio may be silent or corrupted.');
-      }
-
-      let parsedData: any;
-      try {
-        parsedData = JSON.parse(responseText);
-      } catch (parseError) {
-        // Fallback cleanup if model included codeblocks
-        const cleaned = responseText.replace(/```json\n?|```/g, '').trim();
-        parsedData = JSON.parse(cleaned);
-      }
-
       sendJson(res, 200, {
         success: true,
-        data: parsedData,
+        data: {
+          transcript: transcriptForApp(transcription.utterances),
+          languageCode: transcription.languageCode || null,
+          durationSeconds: transcription.durationSeconds || null,
+        },
       });
       return true;
     } catch (err: any) {
-      console.error('Error in /api/process-audio:', err);
-      sendJson(res, 500, {
-        error: describeGeminiError(err, 'Failed to process audio recording with Gemini.'),
-      });
+      console.error('Error in /api/transcribe:', err);
+      sendJson(res, err instanceof AssemblyAIError && err.status === 422 ? 422 : 500, { error: describeTranscriptionError(err) });
+      return true;
+    } finally {
+      // The clinic keeps its own copy; nothing needs to stay with AssemblyAI
+      if (transcriptId) void forget(key, transcriptId);
+    }
+  }
+
+  // Step 2: Gemini analyses the transcript
+  if (url === '/api/analyze' && req.method === 'POST') {
+    const deadline = Date.now() + REQUEST_BUDGET_MS;
+    const key = geminiKey();
+    try {
+      const { transcript, filename, languagePreference, languageCode } = await readJsonBody(req);
+      const text = transcriptText(transcript);
+      if (!text) {
+        sendJson(res, 400, { error: 'There is no transcript to analyze.' });
+        return true;
+      }
+      if (text.length > MAX_TRANSCRIPT_CHARS) {
+        sendJson(res, 413, { error: 'This transcript is too long to analyze.' });
+        return true;
+      }
+      if (!key) {
+        sendJson(res, 400, { error: NO_GEMINI_KEY });
+        return true;
+      }
+
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const prompt = `${LANGUAGE_NOTE[languagePreference] || 'Language preference: automatic (English, Hindi or Hinglish).'}
+Today's date: ${today} (${now.toLocaleDateString('en-US', { weekday: 'long' })})
+File name: "${String(filename || 'meeting-audio').slice(0, 200)}"
+${typeof languageCode === 'string' && languageCode ? `Language detected by speech recognition: ${languageCode.slice(0, 10)}\n` : ''}
+Transcript:
+${text}
+
+Analyze this consultation thoroughly and return the complete JSON object.`;
+
+      const analyze = (enforceSchema: boolean) =>
+        withRetry(
+          (model, signal) =>
+            generate(
+              key,
+              model,
+              SYSTEM_INSTRUCTION,
+              enforceSchema ? prompt : `${prompt}\n\n${SCHEMA_AS_TEXT}`,
+              enforceSchema ? ANALYSIS_SCHEMA : null,
+              signal
+            ),
+          deadline
+        );
+
+      let responseText: string;
+      try {
+        responseText = await analyze(true);
+      } catch (err) {
+        if (!isSchemaRejection(err)) throw err;
+        console.warn('Gemini rejected the response schema; retrying with it described in the prompt:', err);
+        responseText = await analyze(false);
+      }
+
+      let data: any;
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        // Fallback cleanup if the model wrapped the JSON in a code block
+        data = JSON.parse(responseText.replace(/```json\n?|```/g, '').trim());
+      }
+      sendJson(res, 200, { success: true, data });
+      return true;
+    } catch (err: any) {
+      console.error('Error in /api/analyze:', err);
+      sendJson(res, err instanceof GeminiError && err.status === 400 ? 400 : 500, { error: describeGeminiError(err) });
       return true;
     }
   }

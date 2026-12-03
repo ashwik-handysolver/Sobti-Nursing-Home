@@ -52,11 +52,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     fetch('/api/health')
       .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => setServerHasKey(Boolean(data.hasGeminiKey)))
+      .then((data) => setServerHasKey(Boolean(data.hasApiKey)))
       .catch(() => setServerHasKey(false));
   }, []);
 
-  // Asks the server to make one tiny call to Gemini with whichever key is in effect
+  // Asks the server to check both keys, without transcribing or analyzing anything
   const testKey = async () => {
     setKeyCheck({ state: 'checking' });
     try {
@@ -64,7 +64,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const data = await res.json().catch(() => ({}));
       setKeyCheck(
         res.ok && data.ok
-          ? { state: 'ok', message: 'Key works' }
+          ? { state: 'ok', message: 'Both keys work' }
           : { state: 'error', message: data.error || 'The key could not be verified.' }
       );
     } catch {
@@ -78,10 +78,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="max-w-4xl space-y-5">
       <PageHeader title="Settings" />
 
-      {/* Gemini API key */}
+      {/* AssemblyAI and Gemini keys */}
       <Card className="p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <span className={sectionTitle}>Gemini API key</span>
+          <span className={sectionTitle}>AI keys</span>
           {serverHasKey === null ? (
             <span className={muted}>Checking…</span>
           ) : !serverHasKey ? (
@@ -99,13 +99,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <p className="text-sm text-gray-600 dark:text-gray-300">
           {serverHasKey
-            ? 'Recordings are analyzed with Google Gemini using the key in the server’s .env.local file.'
-            : 'Add GEMINI_API_KEY to the .env.local file on the server, then restart the app.'}
+            ? 'Recordings are transcribed by AssemblyAI and analyzed by Google Gemini, using the keys in the server’s .env.local file.'
+            : 'Add ASSEMBLYAI_API_KEY and GEMINI_API_KEY to the .env.local file on the server, then restart the app.'}
         </p>
 
         {serverHasKey && (
           <Button variant="outline" onClick={testKey} disabled={keyCheck.state === 'checking'}>
-            Test the key
+            Test the keys
           </Button>
         )}
 
@@ -119,7 +119,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {keyCheck.state === 'checking' && <Loader2 className="w-4 h-4 animate-spin" />}
             {keyCheck.state === 'ok' && <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
             {keyCheck.state === 'error' && <AlertCircle className="w-4 h-4" />}
-            {keyCheck.state === 'checking' ? 'Checking the key…' : keyCheck.message}
+            {keyCheck.state === 'checking' ? 'Checking the keys…' : keyCheck.message}
           </p>
         )}
       </Card>
