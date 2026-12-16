@@ -38,10 +38,25 @@ import {
 import { applySpeakerNames, buildAnalysisFields, requestAnalysis, requestTranscript } from './utils/analyzeRecording';
 import { normalizeLead, withAnalysis } from './utils/leads';
 import { notifyIfAway } from './utils/push';
+import { DriveImportDialog } from './components/DriveImportDialog';
+import { DriveIcon, DriveStatus, DriveView } from './components/views/DriveView';
+import type { PatientChoice } from './components/recording/AssignPatientCard';
+import {
+  claimDriveFile,
+  DriveFile,
+  fetchNewDriveFiles,
+  importDriveFile,
+  markDriveImport,
+  skipDriveFile,
+} from './utils/driveImport';
+import { findByPhone, matchPatient, newPatientFromRecording, patientWithRecording, recordingForPatient } from './utils/matchPatient';
+import { signedAudioUrls } from './utils/audioStore';
 
 const STORAGE_KEY_RECORDINGS = 'meetmind_eyecare_recordings_v4';
 const STORAGE_KEY_CLIENTS = 'meetmind_eyecare_clients_v4';
 const STORAGE_KEY_LANG = 'meetmind_default_lang_v1';
+// How often the clinic's Google Drive folder is checked for new recordings while the app is open
+const DRIVE_CHECK_MS = 2 * 60 * 1000;
 
 const TOAST_MS = 6000;
 
@@ -51,6 +66,7 @@ const PAGE_TITLES: Record<NavigationPage, string> = {
   patients: 'Leads',
   insights: 'Conversion Insights',
   'follow-ups': 'Follow-ups',
+  drive: 'Google Drive',
   settings: 'Settings',
 };
 
@@ -98,6 +114,9 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
 
   // Patients / Client Leads state
   const [clients, setClients] = useState<ClientLead[]>([]);
+  // The latest patients, for work that finishes after a render (an analysis filing its recording)
+  const clientsRef = useRef<ClientLead[]>([]);
+  clientsRef.current = clients;
   const [leadsError, setLeadsError] = useState<string | null>(null);
 
   // Recordings state
@@ -365,8 +384,15 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
       const transcript = applySpeakerNames(recording.transcript, extracted.speakerNames);
       const placeholderTitle = recording.clientName ? `${recording.clientName} – Consultation` : '';
 
+      // A Drive import has no patient yet: file it by phone number, creating the patient if needed,
+      // or leave it for someone to choose when no number was found
+      const analysed: MeetingRecording = { ...recording, ...fields, transcript, status: 'completed' };
+      const match = recording.importedFrom && !recording.clientId ? matchPatient(clientsRef.current, analysed) : null;
+      const patient =
+        match?.kind === 'existing' ? match.client : match?.kind === 'new' ? newPatientFromRecording(analysed, { phone: match.phone }) : undefined;
+
       setRecordings((prev) =>
-        prev.map((r) =>
+        prev.map((r): MeetingRecording =>
           r.id === recordingId
             ? {
                 ...r,
@@ -378,12 +404,33 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
                 title: r.title === placeholderTitle && fields.consultationType ? `${r.clientName} – ${fields.consultationType}` : r.title,
               }
             : r
-        )
+        ).map((r) => {
+          if (r.id !== recordingId || !match) return r;
+          return patient ? recordingForPatient(r, patient) : { ...r, needsPatient: true };
+        })
       );
       if (recording.clientId) {
         setClients((prev) => prev.map((c) => (c.id === recording.clientId ? withAnalysis(c, fields) : c)));
       }
-      notifyIfAway(previous ? 'Analysis updated' : 'Analysis ready', recording.title, `/?recording=${encodeURIComponent(recordingId)}`);
+      const link = `/?recording=${encodeURIComponent(recordingId)}`;
+      if (match) {
+        const filed = patient ? recordingForPatient(analysed, patient) : analysed;
+        if (match.kind === 'new' && patient) {
+          setClients((prev) => [patientWithRecording(patient, filed), ...prev.filter((c) => c.id !== patient.id)]);
+        } else if (patient) {
+          setClients((prev) => prev.map((c) => (c.id === patient.id ? patientWithRecording(c, filed) : c)));
+        }
+        const message =
+          match.kind === 'existing'
+            ? `Analysis ready: "${recording.importedFrom!.fileName}" added to ${patient!.name}`
+            : match.kind === 'new'
+              ? `Analysis ready: new patient ${patient!.name} created from "${recording.importedFrom!.fileName}"`
+              : `Analysis ready: choose the patient for "${recording.importedFrom!.fileName}"`;
+        showToast(message);
+        notifyIfAway(match.kind === 'unknown' ? 'Recording needs a patient' : 'Analysis ready', message, link);
+      } else {
+        notifyIfAway(previous ? 'Analysis updated' : 'Analysis ready', recording.title, link);
+      }
       if (previous) {
         showToast('Analysis updated', () =>
           setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...previous, audioUrl: r.audioUrl } : r)))
@@ -586,6 +633,170 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
 
   const dataReady = leadsLoaded && recordingsLoaded;
 
+  // Files an imported recording under the patient someone chose, or a new patient they entered
+  const handleAssignPatient = (recordingId: string, choice: PatientChoice) => {
+    const recording = recordings.find((r) => r.id === recordingId);
+    if (!recording) return;
+    let patient = 'clientId' in choice ? clients.find((c) => c.id === choice.clientId) : findByPhone(clients, choice.phone);
+    const isNew = !patient;
+    if (!patient) {
+      if ('clientId' in choice) return;
+      patient = newPatientFromRecording(recording, choice);
+    }
+    const chosen = patient;
+    const filed = recordingForPatient(recording, chosen);
+    setRecordings((prev) => prev.map((r) => (r.id === recordingId ? filed : r)));
+    setClients((prev) =>
+      isNew ? [patientWithRecording(chosen, filed), ...prev] : prev.map((c) => (c.id === chosen.id ? patientWithRecording(c, filed) : c))
+    );
+    showToast(isNew ? `New patient ${chosen.name} created` : `Filed under ${chosen.name}`, () => {
+      setRecordings((prev) => prev.map((r) => (r.id === recordingId ? { ...recording, audioUrl: r.audioUrl } : r)));
+      setClients((prev) =>
+        isNew
+          ? prev.filter((c) => c.id !== chosen.id)
+          : prev.map((c) => (c.id === chosen.id ? { ...c, recordingIds: c.recordingIds.filter((id) => id !== recordingId) } : c))
+      );
+    });
+  };
+
+  // Google Drive: recordings waiting in the clinic's shared folder are offered to everyone signed in
+  const [driveFiles, setDriveFiles] = useState<DriveFile[]>([]);
+  const [driveImportingIds, setDriveImportingIds] = useState<string[]>([]);
+  const driveImportingIdsRef = useRef<string[]>([]);
+  driveImportingIdsRef.current = driveImportingIds;
+  const [driveDialogOpen, setDriveDialogOpen] = useState(false);
+  // "Not now" holds these back until the app is next opened
+  const driveSnoozedRef = useRef<Set<string>>(new Set());
+
+  const [driveStatus, setDriveStatus] = useState<DriveStatus>({ configured: null, checking: false });
+  const driveCheckingRef = useRef(false);
+
+  // `manual` is Sync now: it reports what it found, and the Drive panel (already open) shows the files
+  const checkDrive = async (manual = false) => {
+    if (driveCheckingRef.current) return;
+    driveCheckingRef.current = true;
+    setDriveStatus((prev) => ({ ...prev, checking: true }));
+    try {
+      const { configured, problem, files } = await fetchNewDriveFiles();
+      setDriveStatus({ configured, problem, checking: false, lastChecked: Date.now() });
+      setDriveFiles((prev) => {
+        // Files being imported in this tab stay listed until they are done
+        const importing = prev.filter((f) => driveImportingIdsRef.current.includes(f.id) && !files.some((n) => n.id === f.id));
+        return [...importing, ...files];
+      });
+      if (manual) {
+        if (configured && files.length === 0) showToast('Google Drive is up to date: no new recordings');
+      } else if (files.some((f) => !driveSnoozedRef.current.has(f.id))) {
+        setDriveDialogOpen(true);
+      }
+    } catch (err: any) {
+      // Briefly unreachable: shown in the Drive panel, and tried again on the next check
+      console.warn('Could not check Google Drive for recordings:', err);
+      setDriveStatus((prev) => ({ ...prev, checking: false, error: err?.message || 'Google Drive could not be checked.' }));
+      if (manual) showToast(err?.message || 'Google Drive could not be checked.');
+    } finally {
+      driveCheckingRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!dataReady) return;
+    void checkDrive();
+    const timer = window.setInterval(() => void checkDrive(), DRIVE_CHECK_MS);
+    const onFocus = () => void checkDrive();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [dataReady]);
+
+  const closeDriveDialog = () => {
+    driveFiles.forEach((f) => driveSnoozedRef.current.add(f.id));
+    setDriveDialogOpen(false);
+  };
+
+  const finishDriveFile = (fileId: string) => {
+    setDriveImportingIds((prev) => prev.filter((id) => id !== fileId));
+    setDriveFiles((prev) => {
+      const next = prev.filter((f) => f.id !== fileId);
+      if (next.length === 0) setDriveDialogOpen(false);
+      return next;
+    });
+  };
+
+  // Imports one Drive recording: the server copies and transcribes it, then the analysis runs here in
+  // the background and files it under its patient when it is done
+  const handleImportDriveFile = async (file: DriveFile) => {
+    if (driveImportingIdsRef.current.includes(file.id)) return;
+    driveImportingIdsRef.current = [...driveImportingIdsRef.current, file.id];
+    setDriveImportingIds((prev) => [...prev, file.id]);
+    let claimed = false;
+    try {
+      claimed = await claimDriveFile(file);
+      if (!claimed) {
+        showToast(`"${file.name}" is already being imported by someone else`);
+        return;
+      }
+      showToast(`Importing "${file.name}". You can keep working; it is analysed in the background.`);
+      const recordingId = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const result = await importDriveFile(file, { recordingId, languageMode: defaultLanguage });
+      const duration = Math.round(result.durationSeconds || 0);
+      const created = new Date(file.createdTime);
+      const when = Number.isNaN(created.getTime()) ? new Date() : created;
+      const urls = await signedAudioUrls([result.audioPath]);
+
+      const recording: MeetingRecording = {
+        id: recordingId,
+        title: file.name.replace(/\.[a-z0-9]{2,5}$/i, ''),
+        filename: file.name,
+        uploadDate: new Date(when.getTime() - when.getTimezoneOffset() * 60000).toISOString().replace('T', ' ').substring(0, 16),
+        duration,
+        durationFormatted: `${String(Math.floor(duration / 60)).padStart(2, '0')}:${String(duration % 60).padStart(2, '0')}`,
+        fileSizeFormatted: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+        languageMode: defaultLanguage,
+        isDemo: false,
+        status: 'processing',
+        audioPath: result.audioPath,
+        audioUrl: urls[result.audioPath],
+        importedFrom: { kind: 'google-drive', fileId: file.id, fileName: file.name },
+        ...buildAnalysisFields({}, { recordingId, languageMode: defaultLanguage, filename: file.name }),
+        transcript: result.transcript,
+      };
+      // Saved before the file is marked imported, so a closed tab can't lose it
+      await saveRecordings([recording]);
+      setRecordings((prev) => [recording, ...prev]);
+      await markDriveImport(file.id, { status: 'imported', recordingId });
+      void analyzeRecording(recording, result.languageCode);
+    } catch (err: any) {
+      console.error('Drive import error:', err);
+      const message = err?.message || 'The recording could not be imported.';
+      if (claimed) await markDriveImport(file.id, { status: 'failed', error: message });
+      showToast(`"${file.name}" could not be imported: ${message}`);
+    } finally {
+      finishDriveFile(file.id);
+    }
+  };
+
+  const handleSkipDriveFile = async (file: DriveFile) => {
+    try {
+      await skipDriveFile(file);
+      finishDriveFile(file.id);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not skip that file.');
+    }
+  };
+
+  // An analysis left unfinished when the app was last closed picks up again
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (!dataReady || resumedRef.current) return;
+    resumedRef.current = true;
+    recordings
+      .filter((r) => r.status === 'processing' && r.transcript.length > 0 && !r.isDemo)
+      .forEach((r) => void analyzeRecording(r));
+  }, [dataReady]);
+
   // Notifications link to /?page=… or /?recording=…: open that place once the data is in, then tidy the address
   const deepLinkHandledRef = useRef(false);
   useEffect(() => {
@@ -595,7 +806,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     const page = params.get('page') as NavigationPage | null;
     const recordingId = params.get('recording');
     if (recordingId && recordings.some((r) => r.id === recordingId)) handleSelectRecording(recordingId);
-    else if (page && ['dashboard', 'patients', 'insights', 'follow-ups', 'recordings', 'settings'].includes(page)) navigateTo(page);
+    else if (page && ['dashboard', 'patients', 'insights', 'follow-ups', 'drive', 'recordings', 'settings'].includes(page)) navigateTo(page);
     if (page || recordingId) window.history.replaceState(null, '', window.location.pathname);
   }, [dataReady]);
 
@@ -623,6 +834,7 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
     { id: 'patients', label: 'Leads', icon: Users },
     { id: 'insights', label: 'Conversion Insights', icon: Target },
     { id: 'follow-ups', label: 'Follow-ups', icon: CalendarCheck, badge: pendingTasksCount > 0 ? pendingTasksCount : undefined },
+    { id: 'drive', label: 'Google Drive', icon: DriveIcon, badge: driveFiles.length > 0 ? driveFiles.length : undefined },
   ];
 
   return (
@@ -702,6 +914,8 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
               isReanalyzing={analyzingIds.includes(currentRecording.id)}
               onNavigateToPatient={handleOpenPatient}
               initialTranscriptSearch={transcriptSearchSeed}
+              patients={clients}
+              onAssignPatient={handleAssignPatient}
             />
           ) : (
             <>
@@ -765,6 +979,20 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
                 />
               )}
 
+              {activePage === 'drive' && (
+                <DriveView
+                  status={driveStatus}
+                  files={driveFiles}
+                  importingIds={driveImportingIds}
+                  recordings={recordings}
+                  analyzingIds={analyzingIds}
+                  onSync={() => void checkDrive(true)}
+                  onImport={(file) => void handleImportDriveFile(file)}
+                  onSkip={(file) => void handleSkipDriveFile(file)}
+                  onOpenRecording={handleSelectRecording}
+                />
+              )}
+
               {activePage === 'settings' && (
                 <SettingsView
                   defaultLanguage={defaultLanguage}
@@ -788,6 +1016,16 @@ export default function App({ user, onSignOut }: { user: AppUser; onSignOut: () 
           mode={uploadMode}
           onProcessingSuccess={handleProcessingSuccess}
           onClose={closeUpload}
+        />
+      )}
+
+      {driveDialogOpen && driveFiles.length > 0 && (
+        <DriveImportDialog
+          files={driveFiles}
+          importingIds={driveImportingIds}
+          onImport={(file) => void handleImportDriveFile(file)}
+          onSkip={(file) => void handleSkipDriveFile(file)}
+          onClose={closeDriveDialog}
         />
       )}
 

@@ -21,6 +21,27 @@ View your app in AI Studio: https://ai.studio/apps/cbe9a290-9b8e-41d1-92de-9c6e3
 3. Run the app:
    `npm run dev`
 
+## Google Drive import
+
+Recordings dropped into one shared Google Drive folder are offered to everyone signed in, in a
+"New recording ready to import" popup (checked when the app opens, every 2 minutes, and when the tab
+regains focus). Whoever presses **Import** owns the recording. The server copies the file into Supabase
+storage and transcribes it; the analysis then runs in the background. When it finishes, the recording is
+filed under the patient with the same phone number, or a new patient is created. The number comes from the
+file name first (for example `Call_+91 98765 43210_20261216.m4a`), then from the conversation if the full
+number was said. If neither has one, the recording asks "Which patient is this?".
+
+Setup, once:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), pick or create a project and enable the
+   **Google Drive API**.
+2. **IAM & Admin → Service Accounts → Create service account** (no roles needed). Open it, then
+   **Keys → Add key → Create new key → JSON**, which downloads a key file.
+3. Share the Drive folder with the service account's email (`…@….iam.gserviceaccount.com`) as **Viewer**.
+4. Set `GOOGLE_SERVICE_ACCOUNT_JSON` (the key file's contents, or base64 of them) and
+   `GOOGLE_DRIVE_FOLDER_ID` (the end of the folder's link) in `.env.local` and in Vercel.
+5. Run [supabase/drive_imports.sql](supabase/drive_imports.sql) in the Supabase SQL Editor.
+
 ## Festive effects
 
 Which festival is on comes from the shared [Festival API](https://github.com/ashwik-handysolver/festival-api);

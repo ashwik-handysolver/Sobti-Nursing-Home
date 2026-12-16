@@ -124,6 +124,15 @@ export const ANALYSIS_SCHEMA: Schema = obj({
   patientHesitation: str('Key hesitation, fear or unanswered question the patient expressed, or empty string'),
   agreedNextSteps: strings('Clear next steps agreed during the conversation, most important first'),
   followUpMessage: str('Short WhatsApp message to the patient in their language, addressing their main concern and the next step'),
+  patientDetails: obj(
+    {
+      name: optionalStr("The patient's full name as said in the conversation, or null. Never the doctor's or counsellor's name"),
+      phone: optionalStr("The patient's phone number, digits only, only if all of it is said clearly; otherwise null"),
+      age: { type: ['integer', 'null'], description: "The patient's age if said, otherwise null" },
+      gender: choice(['Male', 'Female', 'Other'], "The patient's gender if clear from the conversation, otherwise null", true),
+    },
+    'Who the patient is, from what was said. Used to file the recording under the right patient, so never guess'
+  ),
   leadSignals: obj({
     treatment: choice([...CLINIC_PROCEDURES, 'Other'], 'The clinic service this conversation is mainly about'),
     leadSource: choice(LEAD_SOURCES, 'How the patient came to the clinic; null unless someone says so', true),

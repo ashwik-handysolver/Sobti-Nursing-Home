@@ -216,6 +216,21 @@ export interface LeadSignals {
   lossReason?: LostReason; // the most likely reason, should the patient not go ahead
 }
 
+// Who the patient is, as heard in the conversation (only what was actually said)
+export interface PatientDetails {
+  name?: string;
+  phone?: string; // digits only
+  age?: number;
+  gender?: 'Male' | 'Female' | 'Other';
+}
+
+// Where a recording came from, when it was not uploaded by hand
+export interface RecordingSource {
+  kind: 'google-drive';
+  fileId: string;
+  fileName: string;
+}
+
 export interface MeetingRecording {
   id: string;
   title: string;
@@ -252,6 +267,9 @@ export interface MeetingRecording {
   patientHesitation?: string; // Expressed interest or hesitation
   decisionsMade?: string[]; // Important decisions reached
   agreedNextSteps?: string[]; // Next actions agreed upon
+  patientDetails?: PatientDetails; // the patient's own details, from the analysis
+  importedFrom?: RecordingSource; // set for recordings imported from Google Drive
+  needsPatient?: boolean; // an import that could not be matched to a patient automatically
 }
 
 export type ProcessingStage =

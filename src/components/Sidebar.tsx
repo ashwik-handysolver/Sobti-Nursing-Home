@@ -6,7 +6,7 @@ import { FestiveSurface } from '@handysolver/festive';
 import { FestiveSettings } from './FestiveSettings';
 import type { AppUser } from '../AuthGate';
 
-export type NavigationPage = 'dashboard' | 'patients' | 'insights' | 'follow-ups' | 'recordings' | 'settings';
+export type NavigationPage = 'dashboard' | 'patients' | 'insights' | 'follow-ups' | 'drive' | 'recordings' | 'settings';
 
 export interface NavItem<T extends string = string> {
   id: T;

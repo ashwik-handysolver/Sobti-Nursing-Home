@@ -20,6 +20,7 @@ import { EditButton, FormActions, LinesField, TextAreaField, TextField, fromLine
 import { PitchReviewCard } from './PitchReview';
 import { NextActionCard } from '../recording/NextActionCard';
 import { AnalysisPending } from '../recording/AnalysisPending';
+import { AssignPatientCard, PatientChoice } from '../recording/AssignPatientCard';
 import { exportMeetingAsMarkdown } from '../../utils/exportUtils';
 import { describeDue } from '../../utils/tasks';
 import { concernsOf } from '../../utils/conversion';
@@ -50,6 +51,9 @@ interface MeetingDetailsViewProps {
   onNavigateToPatient?: (patientId: string) => void;
   initialTranscriptSearch?: string;
   ownerName?: string; // the staff member who recorded it, shown in the clinic view
+  // An imported recording that could not be matched to a patient asks for one
+  patients?: ClientLead[];
+  onAssignPatient?: (recordingId: string, choice: PatientChoice) => void;
 }
 
 type DetailTab = 'overview' | 'pitch' | 'transcript';
@@ -109,6 +113,8 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
   onNavigateToPatient,
   initialTranscriptSearch = '',
   ownerName,
+  patients = [],
+  onAssignPatient,
 }) => {
   const readOnly = !onUpdateRecording || !onUpdateRecordingTasks;
   const updateTasks = (tasks: MeetingTask[]) => onUpdateRecordingTasks?.(recording.id, tasks);
@@ -452,6 +458,10 @@ export const MeetingDetailsView: React.FC<MeetingDetailsViewProps> = ({
         <div className="px-4 py-2.5 rounded-lg border border-blue-200 dark:border-blue-500/40 bg-blue-50 dark:bg-blue-500/10 text-sm text-gray-800 dark:text-gray-200" role="status">
           Re-analyzing this recording. This can take a minute; the results below will be replaced when it finishes.
         </div>
+      )}
+
+      {recording.needsPatient && !recording.clientId && onAssignPatient && (
+        <AssignPatientCard recording={recording} clients={patients} onAssign={(choice) => onAssignPatient(recording.id, choice)} />
       )}
 
       {/* Player stays pinned while the page scrolls */}

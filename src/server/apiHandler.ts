@@ -2,6 +2,8 @@
 import { ANALYSIS_SCHEMA } from './analysisSchema.js';
 import { AssemblyAIError, checkKey as checkAssemblyAIKey, forget, transcribe, transcriptForApp } from './assemblyai.js';
 import { checkKey as checkGeminiKey, GeminiError, generate } from './gemini.js';
+import { downloadRecording, DriveError, driveSetupProblem, getRecording, listRecordings } from './drive.js';
+import { requestUser, saveAudioAs } from './supabaseUser.js';
 
 // A recording is handled in two requests, so the app can show the transcript while the analysis runs:
 // /api/transcribe (AssemblyAI speech-to-text) and /api/analyze (Gemini, from that transcript).
@@ -253,7 +255,13 @@ CRITICAL RULES:
 - suggestedStage: where this lead stands at the END of the conversation. "Contacted" = an enquiry or call with no appointment yet. "Consultation Booked" = an appointment was fixed but the examination has not happened. "Consultation Completed" = the patient was examined and treatment was discussed, but they have not committed. "Converted" = the patient agreed and a treatment date was booked. null if unclear.
 - lossReason: if this patient does not go ahead, the single most likely reason, judged from what they said. null if they showed no real hesitation.
 
-7. FOLLOW-UP MESSAGE:
+7. PATIENT DETAILS:
+- patientDetails is used to file the recording under the right patient record, so a wrong value is worse than none.
+- name: the patient's own name only, as said (for example when they introduce themselves or the doctor addresses them). Never the doctor's, counsellor's or a relative's name. null if not said.
+- phone: only if the patient's complete phone number is said clearly, as digits only (spoken Hindi or English numbers converted to digits). null if any part is missing or unclear.
+- age and gender: only when said or unmistakable; otherwise null.
+
+8. FOLLOW-UP MESSAGE:
 - followUpMessage: a short WhatsApp message (under 60 words) from the clinic to the patient, written in the language the patient mostly spoke (Hindi in Devanagari, English, or Hinglish in Latin script).
 - Greet them by name if it was said, address their main concern in one sentence, and propose the next step that was agreed (or a sensible one if none was).
 - Warm and patient-first: no pressure, no discounts or promises, and no medical claims beyond what was said in the conversation. Sign off as the clinic, not as a person.
@@ -417,6 +425,97 @@ Analyze this consultation thoroughly and return the complete JSON object.`;
       console.error('Error in /api/analyze:', err);
       sendJson(res, err instanceof GeminiError && err.status === 400 ? 400 : 500, { error: describeGeminiError(err) });
       return true;
+    }
+  }
+
+  // Google Drive import: the recordings waiting in the shared folder. Signed-in users only.
+  if (url === '/api/drive/files' && req.method === 'GET') {
+    if (!(await requestUser(req))) {
+      sendJson(res, 401, { error: 'Sign in to see Drive recordings.' });
+      return true;
+    }
+    const problem = driveSetupProblem();
+    if (problem) {
+      sendJson(res, 200, { success: true, data: { configured: false, problem, files: [] } });
+      return true;
+    }
+    try {
+      sendJson(res, 200, { success: true, data: { configured: true, files: await listRecordings() } });
+    } catch (err: any) {
+      console.error('Error in /api/drive/files:', err?.message || err);
+      sendJson(res, 502, { error: err?.message || 'Google Drive could not be read.' });
+    }
+    return true;
+  }
+
+  // Google Drive import: copies one recording into the user's storage and transcribes it. The
+  // analysis then runs through /api/analyze, like any other recording.
+  if (url === '/api/drive/import' && req.method === 'POST') {
+    const deadline = Date.now() + REQUEST_BUDGET_MS;
+    const key = assemblyAIKey();
+    let transcriptId = '';
+    try {
+      const user = await requestUser(req);
+      if (!user) {
+        sendJson(res, 401, { error: 'Sign in to import recordings.' });
+        return true;
+      }
+      const problem = driveSetupProblem();
+      if (problem) {
+        sendJson(res, 400, { error: `Google Drive import is not set up: ${problem}` });
+        return true;
+      }
+      if (!key) {
+        sendJson(res, 400, { error: NO_ASSEMBLYAI_KEY });
+        return true;
+      }
+      const { fileId, recordingId, languagePreference } = await readJsonBody(req);
+      if (typeof recordingId !== 'string' || !/^rec-[\w-]{1,80}$/.test(recordingId)) {
+        sendJson(res, 400, { error: 'Missing or invalid recording id.' });
+        return true;
+      }
+      const file = await getRecording(String(fileId || ''));
+      if (file.size > MAX_AUDIO_BYTES) {
+        sendJson(res, 413, { error: `"${file.name}" is larger than 45 MB, the most a recording can be.` });
+        return true;
+      }
+      const audio = await downloadRecording(file.id);
+      if (audio.length > MAX_AUDIO_BYTES) {
+        sendJson(res, 413, { error: `"${file.name}" is larger than 45 MB, the most a recording can be.` });
+        return true;
+      }
+      const audioPath = await saveAudioAs(user, recordingId, audio, file.mimeType);
+
+      const transcription = await transcribe(key, audio, String(languagePreference || 'auto'), deadline, (id) => {
+        transcriptId = id;
+      });
+      if (!transcription.utterances.length) {
+        sendJson(res, 422, { error: `No speech was found in "${file.name}".`, audioPath });
+        return true;
+      }
+      sendJson(res, 200, {
+        success: true,
+        data: {
+          file,
+          audioPath,
+          transcript: transcriptForApp(transcription.utterances),
+          languageCode: transcription.languageCode || null,
+          durationSeconds: transcription.durationSeconds || null,
+        },
+      });
+      return true;
+    } catch (err: any) {
+      console.error('Error in /api/drive/import:', err?.message || err);
+      if (err instanceof DriveError) {
+        sendJson(res, [400, 403, 404, 415].includes(err.status) ? err.status : 502, { error: err.message });
+      } else if (err instanceof AssemblyAIError) {
+        sendJson(res, err.status === 422 ? 422 : 500, { error: describeTranscriptionError(err) });
+      } else {
+        sendJson(res, 500, { error: err?.message || 'The recording could not be imported.' });
+      }
+      return true;
+    } finally {
+      if (transcriptId) void forget(key, transcriptId);
     }
   }
 

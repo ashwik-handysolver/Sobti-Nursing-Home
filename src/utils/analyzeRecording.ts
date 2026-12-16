@@ -1,4 +1,4 @@
-import { LanguageMode, MeetingRecording, TranscriptSegment } from '../types/meeting';
+import { LanguageMode, MeetingRecording, PatientDetails, TranscriptSegment } from '../types/meeting';
 import { CLINIC_PROCEDURES, LEAD_SOURCES } from '../data/clinic';
 import { LEAD_STAGES } from './leads';
 import { LOST_REASONS } from './lostReasons';
@@ -92,6 +92,22 @@ export function applySpeakerNames(transcript: TranscriptSegment[], speakerNames:
   return transcript.map((seg) => (names.has(seg.speaker) ? { ...seg, speaker: names.get(seg.speaker)! } : seg));
 }
 
+// The patient's details as the analysis heard them; empty values are left out
+function patientDetailsFrom(raw: any): PatientDetails | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
+  const phone = typeof raw.phone === 'string' ? raw.phone.replace(/\D/g, '').slice(-12) : '';
+  const age = Number.isInteger(raw.age) && raw.age > 0 && raw.age <= 120 ? raw.age : undefined;
+  const gender = pick(raw.gender, ['Male', 'Female', 'Other'] as const);
+  const details: PatientDetails = {
+    ...(name ? { name } : {}),
+    ...(phone.length >= 10 ? { phone } : {}),
+    ...(age ? { age } : {}),
+    ...(gender ? { gender } : {}),
+  };
+  return Object.keys(details).length ? details : undefined;
+}
+
 // Turns the raw result into clean recording fields, dropping anything malformed
 export function buildAnalysisFields(
   extracted: any,
@@ -158,6 +174,7 @@ export function buildAnalysisFields(
           lossReason: pick(extracted.leadSignals.lossReason, LOST_REASONS),
         }
       : undefined,
+    patientDetails: patientDetailsFrom(extracted.patientDetails),
     patientGoal: extracted.patientGoal || undefined,
     procedureDiscussed: extracted.procedureDiscussed || undefined,
     patientHesitation: extracted.patientHesitation || undefined,
